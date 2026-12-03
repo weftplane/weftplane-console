@@ -1,0 +1,52 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm build
+      - run: pnpm test
+      - name: generated client matches the vendored core spec (schema drift gate)
+        run: |
+          pnpm --filter @weftplane/console-web generate:client
+          git diff --exit-code
+      - name: no inline script/style in the built SPA (CSP check)
+        run: |
+          ! grep -rE '<script>[^<]' web/dist/index.html
+          ! grep -rE 'style="' web/dist/index.html
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t ghcr.io/weftplane/console:ci .
+
+  chart-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint charts/weftplane-console
+      - run: helm template charts/weftplane-console >/dev/null
+
+  osv-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google/osv-scanner/actions/scanner@v2
+        with:
+          scan-args: |-
+            --lockfile
+            pnpm-lock.yaml

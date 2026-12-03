@@ -1,0 +1,55 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "weftplane-console.fullname" . }}
+  labels:
+    {{- include "weftplane-console.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "weftplane-console.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: ["Egress"]
+  egress:
+    {{- if eq .Values.networkPolicy.profile "open" }}
+    # Dev/demo posture: all egress.
+    - to: []
+    {{- else }}
+    # Core is the sole REST touchpoint. NP egress targets pods by
+    # namespace+port (core's pod labels belong to its own chart); scope
+    # coreNamespace to the deployment's layout.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.coreNamespace | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.corePort }}
+    # DNS
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Lens query egress when configured: namespace+port scoped.
+    {{- if .Values.lens.queryUrl }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.lens.egressNamespace | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.lens.egressPort }}
+    {{- end }}
+    # IdP egress when configured (auth-code + PKCE).
+    {{- if .Values.idp.authorizeUrl }}
+    - to: []
+      ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}
+    {{- end }}
+{{- end }}

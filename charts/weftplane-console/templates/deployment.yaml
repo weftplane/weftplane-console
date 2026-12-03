@@ -1,0 +1,80 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "weftplane-console.fullname" . }}
+  labels:
+    {{- include "weftplane-console.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "weftplane-console.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "weftplane-console.labels" . | nindent 8 }}
+    spec:
+      containers:
+        - name: console
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default (printf "v%s" .Chart.AppVersion) }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8090
+          env:
+            - name: WFP_CORE_URL
+              value: {{ .Values.core.url | quote }}
+            - name: WFP_CONSOLE_URL
+              value: {{ .Values.console.url | quote }}
+            - name: WFP_COOKIE_SECURE
+              value: {{ .Values.cookieSecure | quote }}
+            - name: WFP_DEV_PROXY
+              value: {{ .Values.devProxy | quote }}
+            - name: WFP_DISABLE_PICKUP
+              value: {{ .Values.pickupDisabled | quote }}
+            {{- if .Values.lens.queryUrl }}
+            - name: WFP_LENS_QUERY_URL
+              value: {{ .Values.lens.queryUrl | quote }}
+            {{- if .Values.lens.queryTokenSecret }}
+            - name: WFP_LENS_QUERY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.lens.queryTokenSecret }}
+                  key: {{ .Values.lens.queryTokenKey }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.idp.authorizeUrl }}
+            - name: WFP_IDP_AUTHORIZE_URL
+              value: {{ .Values.idp.authorizeUrl | quote }}
+            - name: WFP_IDP_TOKEN_URL
+              value: {{ .Values.idp.tokenUrl | quote }}
+            - name: WFP_IDP_CLIENT_ID
+              value: {{ .Values.idp.clientId | quote }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /auth/config
+              port: http
+              httpHeaders:
+                - name: X-Weftplane-Console
+                  value: "1"
+            initialDelaySeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /auth/config
+              port: http
+              httpHeaders:
+                - name: X-Weftplane-Console
+                  value: "1"
+            initialDelaySeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            capabilities:
+              drop: ["ALL"]

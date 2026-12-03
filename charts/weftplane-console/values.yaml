@@ -1,0 +1,68 @@
+image:
+  repository: ghcr.io/weftplane/console
+  tag: ""            # defaults to v-prefixed .Chart.AppVersion
+  pullPolicy: IfNotPresent
+
+console:
+  url: http://localhost:5173   # public origin (redirects, CSP)
+
+core:
+  # In-cluster core service (weftplane namespace, 8081). Override for other
+  # layouts; the browser never reaches core directly — all REST goes through
+  # the BFF.
+  url: http://weftplane-core.weftplane.svc.cluster.local:8081
+
+lens:
+  # Lens query Connect-JSON endpoint (9443, bearer-only plain HTTP
+  # in-cluster). queryUrl empty = /v1/lens/* routes 503. The token is a
+  # lens query token with platform scope — the BFF injects it server-side
+  # and resolves the workspace UUID itself; the SPA never sees either.
+  queryUrl: ""
+  # Secret carrying the raw lens query token (WFP_LENS_QUERY_TOKEN).
+  queryTokenSecret: ""
+  queryTokenKey: lens-query-token
+  # NetworkPolicy egress namespace for the query listener (core profile
+  # only); used when queryUrl is set.
+  egressNamespace: lens
+  egressPort: 9443
+
+idp:
+  # Auth-code + PKCE; empty disables the flow and leaves session pickup
+  # as the login path.
+  authorizeUrl: ""
+  tokenUrl: ""
+  clientId: ""
+
+# Demo environments (plain HTTP behind the ingress) must set this to "0".
+cookieSecure: "1"
+
+# Read-only /v1 passthrough: the SPA reaches core only through the BFF
+# (core serves no CORS), so this is the permanent browser-to-core path.
+devProxy: "1"
+
+# Session pickup. Disabled by default in this chart posture; demo
+# profiles set this to "0".
+pickupDisabled: "1"
+
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+ingress:
+  enabled: true
+  className: nginx
+  host: console.weftplane.local
+  tls: false
+
+networkPolicy:
+  enabled: true
+  # "core": DNS + TCP egress to coreNamespace:corePort only (default,
+  # least-privilege). "open": all egress (dev/demo posture).
+  profile: core
+  coreNamespace: weftplane
+  corePort: 8081

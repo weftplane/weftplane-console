@@ -1,0 +1,17 @@
+{
+  "name": "weftplane-console",
+  "private": true,
+  "version": "0.0.1",
+  "description": "Weftplane Console — the management web UI for the Weftplane platform",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@10.12.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "dev": "pnpm --filter @weftplane/console-server dev"
+  }
+}
