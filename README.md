@@ -4,7 +4,7 @@ The web console for Weftplane: a catalog browser, deployment views, an
 approvals inbox, an audit viewer, and Lens dashboards. Built as a Vite +
 React + TypeScript SPA behind a thin closed-route BFF Node server, with
 the `@weftplane/design-tokens` package — shipped as the
-`ghcr.io/weftplane/console` image and OCI chart.
+`ghcr.io/weftplane/console` image and the `weftplane-console` OCI chart.
 
 ## Architecture
 
@@ -24,7 +24,7 @@ auth-code + PKCE flow activates when the IdP URLs are configured.
 | `packages/design-tokens` | Brand palette as primitives → semantics → light/dark/high-contrast themes; CSS custom properties + TS constants with contrast validation |
 | `server` | BFF: closed route set — session pickup/refresh/logout, Lens query proxy, security headers/CSP, dev-only read-only `/v1` passthrough |
 | `web` | SPA: shell + routes, session scheduler, catalog, deployments, approvals, policies, audit, admin, and Lens views |
-| `charts/weftplane-console` | Helm chart (image, ingress, network policy, CSP headers) |
+| `charts/weftplane-console` | Helm chart (image, ingress, network policy; CSP headers are set by the BFF) |
 | `fixtures/core-openapi.yaml` | Vendored copy of core's `api/openapi.yaml`; a generated TypeScript client is derived from it with a CI drift gate |
 
 ## Develop
@@ -38,7 +38,9 @@ pnpm --filter @weftplane/console-web dev   # Vite dev server on :5173 (proxies /
 Environment (BFF): `WFP_CORE_URL` (default `http://localhost:8080`),
 `WFP_IDP_AUTHORIZE_URL`/`WFP_IDP_TOKEN_URL`/`WFP_IDP_CLIENT_ID` (enable
 the auth-code + PKCE flow), `WFP_DEV_PROXY=1` (read-only `/v1`
-passthrough), `WFP_COOKIE_SECURE=0` for plain-HTTP demos.
+passthrough), `WFP_COOKIE_SECURE=0` for plain-HTTP demos. See
+`server/src/config.ts` for the full `WFP_*` set (lens query proxy,
+console URL, web dist, CSP report-only, pickup disable).
 
 ## License
 

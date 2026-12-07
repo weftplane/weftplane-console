@@ -1,4 +1,15 @@
-# weftplane-console — v1.0.0
+# weftplane-console — changelog
+
+## v1.0.1 (2026-12-05)
+
+Republish of the image and chart from the consolidated post-GA `main`.
+
+### Fixed
+
+- The chart's fullname helper honors `fullnameOverride`, so resource
+  naming can be pinned from values regardless of release name.
+
+## v1.0.0 (2026-11-27)
 
 Web console: catalog, deployments, approvals, audit, Lens dashboards.
 
