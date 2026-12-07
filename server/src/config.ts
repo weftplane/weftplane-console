@@ -31,7 +31,7 @@ function boolEnv(name: string, dflt: boolean): boolean {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     port: intEnv("PORT", 8090),
-    coreUrl: (env.WFP_CORE_URL ?? "http://localhost:8080").replace(/\/$/, ""),
+    coreUrl: (env.WFP_CORE_URL ?? "http://localhost:8081").replace(/\/$/, ""),
     webDist: env.WFP_WEB_DIST ?? new URL("../../web/dist", `file://${process.cwd()}/`).pathname,
     cookieSecure: boolEnv("WFP_COOKIE_SECURE", true),
     devProxy: boolEnv("WFP_DEV_PROXY", false),

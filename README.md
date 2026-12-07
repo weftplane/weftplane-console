@@ -35,7 +35,7 @@ pnpm dev                                   # BFF on :8090 (dev proxy + plain-HTT
 pnpm --filter @weftplane/console-web dev   # Vite dev server on :5173 (proxies /auth + /v1 to :8090)
 ```
 
-Environment (BFF): `WFP_CORE_URL` (default `http://localhost:8080`),
+Environment (BFF): `WFP_CORE_URL` (default `http://localhost:8081`),
 `WFP_IDP_AUTHORIZE_URL`/`WFP_IDP_TOKEN_URL`/`WFP_IDP_CLIENT_ID` (enable
 the auth-code + PKCE flow), `WFP_DEV_PROXY=1` (read-only `/v1`
 passthrough), `WFP_COOKIE_SECURE=0` for plain-HTTP demos. See
