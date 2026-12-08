@@ -33,6 +33,8 @@ spec:
               value: {{ .Values.devProxy | quote }}
             - name: WFP_DISABLE_PICKUP
               value: {{ .Values.pickupDisabled | quote }}
+            - name: WFP_CSP_UPGRADE_INSECURE_REQUESTS
+              value: {{ ternary "1" "0" (eq .Values.csp.upgradeInsecureRequests true) | quote }}
             {{- if .Values.lens.queryUrl }}
             - name: WFP_LENS_QUERY_URL
               value: {{ .Values.lens.queryUrl | quote }}

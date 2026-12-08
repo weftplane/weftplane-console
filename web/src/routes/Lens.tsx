@@ -159,7 +159,12 @@ export function LensTracesPage() {
         </label>
         <button type="submit">Search</button>
       </form>
-      <DataTable caption="Traces" columns={columns} rows={rows} empty="No spans in range — is telemetry flowing for this workspace?" />
+      <DataTable
+        caption="Traces"
+        columns={columns}
+        rows={rows}
+        empty="No spans in range — telemetry may not be configured. See Lens OTLP ingest bindings in the Administration manual."
+      />
     </LensShell>
   );
 }

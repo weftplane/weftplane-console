@@ -86,6 +86,13 @@ describe("lens pages", () => {
     await axeCheck(c);
   });
 
+  it("traces empty state hints at unconfigured telemetry", async () => {
+    mockLens({ "/v1/lens/traces?": () => json({ spans: [], nextPageToken: "" }) });
+    renderApp("/lens/traces");
+    await screen.findByText(/telemetry may not be configured/i);
+    expect(screen.getByText(/Lens OTLP ingest bindings in the Administration manual/)).toBeTruthy();
+  });
+
   it("trace detail renders the span waterfall", async () => {
     mockLens({
       "/v1/lens/traces/a": () => json({ spans: [SPAN_A, { ...SPAN_A, spanId: "s2", parentSpanId: "s1", name: "llm.call", durationNs: "900000000" }] }),

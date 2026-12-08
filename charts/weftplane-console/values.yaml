@@ -33,6 +33,12 @@ idp:
   tokenUrl: ""
   clientId: ""
 
+# BFF content security policy. upgradeInsecureRequests defaults on (secure
+# posture); plain-HTTP deployments (e.g. NodePort without TLS) must set it to
+# false or the browser rewrites every request to https and the UI never loads.
+csp:
+  upgradeInsecureRequests: true
+
 # Demo environments (plain HTTP behind the ingress) must set this to "0".
 cookieSecure: "1"
 
@@ -52,6 +58,13 @@ resources:
     memory: 64Mi
   limits:
     memory: 256Mi
+
+# Exposure. Default ClusterIP; set type: NodePort (optionally pinning
+# nodePort — omit it to let the cluster allocate one) to expose the console
+# without an ingress.
+service:
+  type: ClusterIP
+  nodePort: ""
 
 ingress:
   enabled: true

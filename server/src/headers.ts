@@ -1,5 +1,15 @@
 // CSP for the console SPA. connect-src gains configured Core origins for
 // future browser-direct calls; the deployed path is same-origin through the BFF.
+//
+// upgrade-insecure-requests is env-gated (WFP_CSP_UPGRADE_INSECURE_REQUESTS):
+// default on, but plain-HTTP deployments (e.g. NodePort without TLS) must set
+// it to "0"/"false" or the browser rewrites every request to https and the
+// UI never loads.
+export function upgradeInsecureRequestsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = env.WFP_CSP_UPGRADE_INSECURE_REQUESTS;
+  return v === undefined || (v !== "0" && v !== "false");
+}
+
 export function contentSecurityPolicy(coreOrigins: string[]): string {
   const extra = coreOrigins
     .flatMap((o) => o.split(","))
@@ -19,7 +29,7 @@ export function contentSecurityPolicy(coreOrigins: string[]): string {
     "frame-ancestors 'none'",
     "form-action 'self'",
     "require-trusted-types-for 'script'",
-    "upgrade-insecure-requests",
+    ...(upgradeInsecureRequestsEnabled() ? ["upgrade-insecure-requests"] : []),
     "report-uri /csp-report",
   ];
   return directives.join("; ");

@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "weftplane-console values",
+  "type": "object",
+  "properties": {
+    "service": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["ClusterIP", "NodePort", "LoadBalancer"],
+          "description": "Service exposure type."
+        },
+        "nodePort": {
+          "oneOf": [
+            { "type": "integer", "minimum": 1, "maximum": 65535 },
+            { "type": "string", "maxLength": 0 }
+          ],
+          "description": "Static nodePort when type is NodePort; leave empty to let the cluster allocate one."
+        }
+      }
+    },
+    "csp": {
+      "type": "object",
+      "properties": {
+        "upgradeInsecureRequests": {
+          "type": "boolean",
+          "description": "Send upgrade-insecure-requests in the BFF CSP. Turn off for plain-HTTP deployments."
+        }
+      }
+    }
+  }
+}
