@@ -32,8 +32,8 @@ export function authConfigSnapshot(): AuthConfig {
 }
 
 function loadAuthConfig(): void {
-  // Navigation, not an API call: no CSRF header required.
-  fetch("/auth/config")
+  // Non-navigation /auth/* call: the BFF requires the CSRF header (403 otherwise).
+  fetch("/auth/config", { headers: { "x-weftplane-console": "1" } })
     .then((r) => (r.ok ? r.json() : null))
     .then((doc: AuthConfig | null) => {
       if (doc) authConfig = doc;
