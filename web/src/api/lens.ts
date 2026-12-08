@@ -42,6 +42,35 @@ export interface TracePage {
   nextPageToken?: string;
 }
 
+// protojson omits fields at their default values, so a span with no
+// error type arrives WITHOUT errorType (undefined, not "") and a root
+// span arrives WITHOUT parentSpanId. statusCode rides the 64-bit wire
+// shape (string). Callers compare these against literal defaults
+// (isErr's `errorType !== ""`, root detection's `parentSpanId === ""`),
+// so normalize each decoded span back to the declared LensSpan shape.
+function normSpan(s: LensSpan): LensSpan {
+  // Explicit finite fallback: a malformed statusCode string must not
+  // become NaN and silently drop the errored-row signal.
+  const code = typeof s.statusCode === "number" ? s.statusCode : Number(s.statusCode ?? 0);
+  return {
+    ...s,
+    parentSpanId: s.parentSpanId ?? "",
+    statusCode: Number.isFinite(code) ? code : 0,
+    statusMessage: s.statusMessage ?? "",
+    durationNs: s.durationNs ?? "0",
+    releaseDigest: s.releaseDigest ?? "",
+    releaseRef: s.releaseRef ?? "",
+    cluster: s.cluster ?? "",
+    provider: s.provider ?? "",
+    model: s.model ?? "",
+    errorType: s.errorType ?? "",
+  };
+}
+
+function normSpans<T extends { spans?: LensSpan[] }>(page: T): T {
+  return { ...page, spans: (page.spans ?? []).filter(Boolean).map(normSpan) };
+}
+
 export function queryTraces(workspace: string, q: TraceQuery, signal?: AbortSignal): Promise<TracePage> {
   const p = new URLSearchParams({ workspace });
   if (q.start) p.set("start", q.start);
@@ -54,14 +83,14 @@ export function queryTraces(workspace: string, q: TraceQuery, signal?: AbortSign
   if (q.projectId) p.set("projectId", q.projectId);
   if (q.pageSize !== undefined) p.set("pageSize", String(q.pageSize));
   if (q.pageToken) p.set("pageToken", q.pageToken);
-  return api<TracePage>(`/v1/lens/traces?${p.toString()}`, { signal });
+  return api<TracePage>(`/v1/lens/traces?${p.toString()}`, { signal }).then(normSpans);
 }
 
 export function getTrace(workspace: string, traceId: string, signal?: AbortSignal): Promise<{ spans: LensSpan[] }> {
   return api<{ spans: LensSpan[] }>(
     `/v1/lens/traces/${encodeURIComponent(traceId)}?workspace=${encodeURIComponent(workspace)}`,
     { signal },
-  );
+  ).then(normSpans);
 }
 
 export type GroupBy = "project" | "release" | "day" | "model";
