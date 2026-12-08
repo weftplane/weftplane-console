@@ -137,13 +137,18 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
   if (opts.body !== undefined) headers["content-type"] = "application/json";
   if (method !== "GET" && method !== "HEAD") headers["idempotency-key"] = opts.idempotencyKey ?? uuidv7();
 
-  const attempt = async (): Promise<Response> =>
-    fetch(path, {
+  const attempt = async (): Promise<Response> => {
+    // Re-evaluate per attempt: the 401-retry path must carry the access token
+    // set by onUnauthenticated(), not the one captured at call entry.
+    if (accessToken) headers.authorization = `Bearer ${accessToken}`;
+    else delete headers.authorization;
+    return fetch(path, {
       method,
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       signal: opts.signal,
     });
+  };
 
   let res = await attempt();
 
