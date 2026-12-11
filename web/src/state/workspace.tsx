@@ -7,6 +7,7 @@ interface WorkspaceState {
   workspaces: Workspace[];
   selected: Workspace | null;
   select: (name: string) => void;
+  reload: () => Promise<void>;
   error: Problem | null;
   loading: boolean;
 }
@@ -28,33 +29,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<Problem | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback((): (() => void) => {
-    let alive = true;
-    api<{ items: Workspace[] }>("/v1/workspaces")
-      .then((doc) => {
-        if (!alive) return;
-        setWorkspaces(doc.items ?? []);
-        setError(null);
-      })
-      .catch((err: Problem) => {
-        if (alive) setError(err);
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
+  const load = useCallback(async (): Promise<void> => {
+    try {
+      const doc = await api<{ items: Workspace[] }>("/v1/workspaces");
+      setWorkspaces(doc.items ?? []);
+      setError(null);
+    } catch (err) {
+      setError(err as Problem);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   // Restored-session boot: the mount-time fetch runs with a live token.
-  useEffect(() => load(), [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   // Pickup login: the mount fetch ran before any token existed (fresh session),
   // so refetch once the session becomes authed.
   useEffect(() => {
     if (status !== "authed") return;
-    return load();
+    void load();
   }, [status, load]);
 
   const selected = useMemo(
@@ -72,7 +68,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <Ctx.Provider value={{ workspaces, selected, select, error, loading }}>{children}</Ctx.Provider>
+    <Ctx.Provider value={{ workspaces, selected, select, reload: load, error, loading }}>
+      {children}
+    </Ctx.Provider>
   );
 }
 

@@ -183,6 +183,16 @@ main {
   color: var(--wfp-ink);
 }
 
+.banner-success {
+  background: var(--wfp-surface-success-soft);
+  color: var(--wfp-ink);
+}
+
+.provisioned-report {
+  margin: var(--wfp-space-1) 0;
+  padding-left: var(--wfp-space-4);
+}
+
 .banner-meta {
   font-size: var(--wfp-text-sm);
   color: var(--wfp-ink-muted);

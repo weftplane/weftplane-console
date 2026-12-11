@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Problem, signals } from "../api/client.js";
 import { ConditionBadge } from "../components/ConditionBadge.js";
 import { DegradedBanner } from "../components/DegradedBanner.js";
+import { PickupNotice } from "../components/PickupNotice.js";
 import { ProblemBanner } from "../components/ProblemBanner.js";
 import { App } from "../App.js";
 
@@ -138,6 +139,43 @@ describe("a11y (axe-core, zero critical/serious)", () => {
     const c = renderApp("/deployments");
     await screen.findByRole("link", { name: "sre-assistant" });
     await axeCheck(c);
+  });
+});
+
+describe("login copy and bootstrap provisioning", () => {
+  it("states the bootstrap token is single-use and exclusive to one login path", async () => {
+    mockResponses(false);
+    renderApp("/login");
+    const bootstrapButton = await screen.findByRole("button", { name: "Sign in with bootstrap token" });
+    expect(bootstrapButton.getAttribute("aria-describedby")).toBe("bootstrap-note");
+    expect(screen.getByText(/single-use/i)).toBeTruthy();
+    expect(screen.getByText(/wftctl login --bootstrap-token/)).toBeTruthy();
+    expect(screen.getByText(/not both/i)).toBeTruthy();
+    expect(screen.getByText(/provisions the default workspace, project, and workspace-admin binding/i)).toBeTruthy();
+  });
+
+  it("renders the provisioned report after a bootstrap pickup", () => {
+    render(
+      <PickupNotice
+        provisioned={{
+          workspace: "default",
+          project: "default",
+          binding: { scope: "workspace", name: "workspace-admin" },
+          report: ["workspace default created", { resource: "project", name: "default", action: "created" }],
+        }}
+        onDismiss={() => undefined}
+      />,
+    );
+    expect(screen.getByText("Bootstrap complete")).toBeTruthy();
+    expect(screen.getByText(/Provisioned workspace/)).toBeTruthy();
+    expect(screen.getByText("workspace default created")).toBeTruthy();
+    expect(screen.getByText("project default created")).toBeTruthy();
+  });
+
+  it("hints wftctl when an older Core returns no provisioning", () => {
+    render(<PickupNotice provisioned={null} onDismiss={() => undefined} />);
+    expect(screen.getByText(/Bootstrap session created without provisioning/)).toBeTruthy();
+    expect(screen.getByText(/wftctl login --bootstrap-token/)).toBeTruthy();
   });
 });
 

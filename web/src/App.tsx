@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { applyTheme, defaultTheme, type Theme } from "@weftplane/design-tokens";
 import { DegradedBanner } from "./components/DegradedBanner.js";
+import { PickupNotice } from "./components/PickupNotice.js";
 import { Stub } from "./components/Stub.js";
 import { AdminProjectsPage, AdminServiceAccountsPage, AdminUsersPage } from "./routes/AdminShell.js";
 import { ArtifactDetailPage } from "./routes/ArtifactDetail.js";
@@ -46,7 +47,7 @@ function useTheme(): [Theme, () => void] {
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
-  const { status, whoami, logout } = useSession();
+  const { status, whoami, logout, bootstrapNotice, dismissBootstrapNotice } = useSession();
   const { workspaces, selected, select } = useWorkspaces();
   const [theme, toggleTheme] = useTheme();
   const navigate = useNavigate();
@@ -145,6 +146,9 @@ function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
       <DegradedBanner />
+      {bootstrapNotice ? (
+        <PickupNotice provisioned={bootstrapNotice.provisioned} onDismiss={dismissBootstrapNotice} />
+      ) : null}
       <main id="main">{children}</main>
     </div>
   );

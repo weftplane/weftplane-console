@@ -5,12 +5,36 @@ export interface Principal {
   email?: string;
 }
 
+export type ProvisionedReportEntry =
+  | string
+  | {
+      resource?: string;
+      kind?: string;
+      name?: string;
+      action?: string;
+      status?: string;
+      message?: string;
+      detail?: string;
+      [key: string]: unknown;
+    };
+
+// Returned only by bootstrap session creation on newer Core. The BFF forwards
+// this object verbatim; it does not interpret the fields.
+export interface BootstrapProvisioned {
+  workspace?: unknown;
+  project?: unknown;
+  binding?: unknown;
+  report?: ProvisionedReportEntry[];
+  [key: string]: unknown;
+}
+
 export interface SessionCreated {
   accessToken: string;
   refreshToken: string;
   tokenType: string;
   expiresAt: string;
   principal: Principal;
+  provisioned?: BootstrapProvisioned;
 }
 
 export interface CoreResponse {

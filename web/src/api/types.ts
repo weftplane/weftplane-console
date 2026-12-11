@@ -25,6 +25,29 @@ export interface RoleBinding {
   createdAt: string;
 }
 
+export type ProvisionedReportEntry =
+  | string
+  | {
+      resource?: string;
+      kind?: string;
+      name?: string;
+      action?: string;
+      status?: string;
+      message?: string;
+      detail?: string;
+      [key: string]: unknown;
+    };
+
+// Core returns this only on bootstrap session creation (newer Core). The BFF
+// passes it through unchanged; the UI renders known keys and ignores extras.
+export interface BootstrapProvisioned {
+  workspace?: unknown;
+  project?: unknown;
+  binding?: unknown;
+  report?: ProvisionedReportEntry[];
+  [key: string]: unknown;
+}
+
 export interface Whoami {
   principal: Principal;
   bindings: RoleBinding[];

@@ -1,21 +1,25 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, setAccessToken, setUnauthenticatedHandler, uuidv7 } from "../api/client.js";
-import type { Principal, Whoami } from "../api/types.js";
+import type { BootstrapProvisioned, Principal, Whoami } from "../api/types.js";
 
 export interface PickupResponse {
   accessToken: string;
   expiresAt?: string;
   principal?: Principal;
+  provisioned?: BootstrapProvisioned;
 }
 
 interface SessionState {
   status: "boot" | "anon" | "authed";
   whoami: Whoami | null;
   refresh: () => Promise<boolean>;
-  loginPickup: (kind: "id_token" | "bootstrap", token: string) => Promise<void>;
+  loginPickup: (kind: "id_token" | "bootstrap", token: string) => Promise<PickupResponse>;
   logout: () => Promise<void>;
   idpEnabled: boolean;
   pickupEnabled: boolean;
+  // Present after a bootstrap pickup; null means Core returned no provisioning.
+  bootstrapNotice: { provisioned: BootstrapProvisioned | null } | null;
+  dismissBootstrapNotice: () => void;
 }
 
 const Ctx = createContext<SessionState | null>(null);
@@ -44,6 +48,7 @@ function loadAuthConfig(): void {
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<SessionState["status"]>("boot");
   const [whoami, setWhoami] = useState<Whoami | null>(null);
+  const [bootstrapNotice, setBootstrapNotice] = useState<SessionState["bootstrapNotice"]>(null);
   const refreshTimer = useRef<number | undefined>(undefined);
   const refreshInFlight = useRef<Promise<boolean> | null>(null);
 
@@ -115,12 +120,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       });
       setAccessToken(doc.accessToken);
       scheduleRefresh(doc.expiresAt);
+      setBootstrapNotice(kind === "bootstrap" ? { provisioned: doc.provisioned ?? null } : null);
       const ok = await loadWhoami();
       setStatus(ok ? "authed" : "anon");
       if (!ok) throw new Error("whoami failed after login");
+      return doc;
     },
     [loadWhoami, scheduleRefresh],
   );
+
+  const dismissBootstrapNotice = useCallback(() => setBootstrapNotice(null), []);
 
   const logout = useCallback(async () => {
     try {
@@ -129,6 +138,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(refreshTimer.current);
       setAccessToken(null);
       setWhoami(null);
+      setBootstrapNotice(null);
       setStatus("anon");
     }
   }, []);
@@ -142,8 +152,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       logout,
       idpEnabled: authConfig.idpEnabled,
       pickupEnabled: authConfig.pickupEnabled,
+      bootstrapNotice,
+      dismissBootstrapNotice,
     }),
-    [status, whoami, doRefresh, loginPickup, logout],
+    [status, whoami, doRefresh, loginPickup, logout, bootstrapNotice, dismissBootstrapNotice],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

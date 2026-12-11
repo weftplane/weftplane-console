@@ -113,6 +113,43 @@ describe("BFF closed route set", () => {
     expect(path).toBe("/v1/auth/bootstrap/session");
   });
 
+  it("passes bootstrap provisioning through unchanged", async () => {
+    const access = jwt(900);
+    const provisioned = {
+      workspace: "default",
+      project: "default",
+      binding: { scope: "workspace", workspace: "default", role: { name: "workspace-admin" } },
+      report: [
+        { resource: "workspace", name: "default", action: "created" },
+        { resource: "project", name: "default", action: "created" },
+        { resource: "binding", name: "workspace-admin", action: "created" },
+      ],
+      extension: { untouched: true },
+    };
+    core.mockResolvedValue(
+      new Response(JSON.stringify({ ...sessionCreated(access, "wfp_srt_ppp"), provisioned }), { status: 201 }),
+    );
+    const res = await fetch(`${base}/auth/session/pickup`, {
+      method: "POST",
+      headers: { ...H, "content-type": "application/json" },
+      body: JSON.stringify({ kind: "bootstrap", token: "wfp_bootstrap_x" }),
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { provisioned: unknown }).provisioned).toEqual(provisioned);
+  });
+
+  it("does not synthesize provisioned when Core omits it", async () => {
+    const access = jwt(900);
+    core.mockResolvedValue(new Response(JSON.stringify(sessionCreated(access, "wfp_srt_nopp")), { status: 201 }));
+    const res = await fetch(`${base}/auth/session/pickup`, {
+      method: "POST",
+      headers: { ...H, "content-type": "application/json" },
+      body: JSON.stringify({ kind: "bootstrap", token: "wfp_bootstrap_x" }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).not.toHaveProperty("provisioned");
+  });
+
   it("surfaces core problems on pickup verbatim", async () => {
     core.mockResolvedValue(
       new Response(JSON.stringify({ type: "invalid-id-token", title: "ID token rejected" }), { status: 401 }),
