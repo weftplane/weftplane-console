@@ -44,12 +44,23 @@ spec:
         - protocol: TCP
           port: {{ .Values.lens.egressPort }}
     {{- end }}
-    # IdP egress when configured (auth-code + PKCE).
+    # IdP egress when configured (auth-code + PKCE). Scoped to
+    # idpNamespace when set; otherwise any destination (public IdP).
     {{- if .Values.idp.authorizeUrl }}
+    {{- if .Values.networkPolicy.idpNamespace }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.idpNamespace | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.idpPort }}
+    {{- else }}
     - to: []
       ports:
         - protocol: TCP
-          port: 443
+          port: {{ .Values.networkPolicy.idpPort }}
+    {{- end }}
     {{- end }}
     {{- end }}
 {{- end }}

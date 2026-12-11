@@ -1,0 +1,8 @@
+{{- if .Values.idp.authorizeUrl }}
+{{- if or (not .Values.idp.tokenUrl) (not .Values.idp.clientId) }}
+{{- fail "idp.authorizeUrl is set but idp.tokenUrl and idp.clientId are required; all three must be set together for the PKCE flow" }}
+{{- end }}
+{{- if not .Values.console.url }}
+{{- fail "idp.authorizeUrl requires console.url (the public Console origin; redirect URI is <console.url>/auth/callback)" }}
+{{- end }}
+{{- end }}

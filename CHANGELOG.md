@@ -1,5 +1,23 @@
 # weftplane-console — changelog
 
+## v1.0.7 (2026-12-12)
+
+Chart-only release; the image is unchanged.
+
+### Fixed
+
+- The NetworkPolicy's IdP egress rule is now scoped instead of hardcoded
+  to any destination on port 443. `networkPolicy.idpNamespace` selects the
+  IdP's namespace via `namespaceSelector` and `networkPolicy.idpPort` sets
+  the port (defaults: any destination, 443), so an in-cluster IdP such as
+  Dex on port 5556 works under the least-privilege `core` profile.
+- Rendering fails with a clear message when `idp.authorizeUrl` is set
+  without `idp.tokenUrl` or `idp.clientId`; all three must be set together
+  for the PKCE flow.
+- Rendering also fails when `idp.authorizeUrl` is set but `console.url` is
+  empty: the BFF derives the redirect URI as `<console.url>/auth/callback`,
+  so an empty public origin would silently disable SSO.
+
 ## v1.0.1 (2026-12-05)
 
 Republish of the image and chart from the consolidated post-GA `main`.

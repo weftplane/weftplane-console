@@ -27,8 +27,10 @@ lens:
   egressPort: 9443
 
 idp:
-  # Auth-code + PKCE; empty disables the flow and leaves session pickup
-  # as the login path.
+  # Auth-code + PKCE; all three must be set together or the chart fails to
+  # render. Empty authorizeUrl disables the flow and leaves session pickup
+  # as the login path. authorizeUrl is browser-facing (redirect target);
+  # tokenUrl is BFF-facing (server-side token exchange).
   authorizeUrl: ""
   tokenUrl: ""
   clientId: ""
@@ -79,3 +81,8 @@ networkPolicy:
   profile: core
   coreNamespace: weftplane
   corePort: 8081
+  # IdP egress when the PKCE flow is enabled. Empty idpNamespace = any
+  # destination (public IdP). Set it to the IdP's namespace for an
+  # in-cluster IdP (e.g. Dex in weftplane-system on port 5556).
+  idpNamespace: ""
+  idpPort: 443
