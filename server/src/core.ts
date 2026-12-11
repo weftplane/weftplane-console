@@ -5,12 +5,35 @@ export interface Principal {
   email?: string;
 }
 
+export interface ProvisionedResource {
+  name: string;
+  id: string;
+  status: "created" | "existing";
+}
+
+export interface ProvisionedBinding {
+  role: "admin";
+  scope: "workspace";
+  status: "created" | "existing";
+}
+
+// Returned only by bootstrap session creation on Core >= 1.0.6. The BFF
+// forwards the raw object verbatim; extra fields from a newer Core are not
+// interpreted here.
+export interface BootstrapProvisioned {
+  workspace: ProvisionedResource;
+  project: ProvisionedResource;
+  binding: ProvisionedBinding;
+  report: string[];
+}
+
 export interface SessionCreated {
   accessToken: string;
   refreshToken: string;
   tokenType: string;
   expiresAt: string;
   principal: Principal;
+  provisioned?: BootstrapProvisioned;
 }
 
 export interface CoreResponse {

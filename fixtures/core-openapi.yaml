@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Weftplane Core API (C1)
-  version: 0.3.0-a1
+  version: 0.3.0-a2
   description: |
-    Weftplane Core REST surface (C1) — wave-2 draft per design-core.md §5.
+    Weftplane Core REST surface (C1) — per design-core.md §5.
     Conventions (§5.1): errors are RFC 9457 `application/problem+json` with
     `type` URIs under `https://weftplane.io/problems/{slug}` and extension
     members `requestId`, `ruleIds` (policy denials), `details`; lists are
@@ -17,10 +17,13 @@ info:
     any action without an explicit allow binding is 403.
 
     Problem slugs used by this API: `unauthenticated` (401),
-    `deny-by-default` (403), `quota-exceeded` (403), `invalid-input` (400),
+    `forbidden` (403, deny-by-default RBAC), `quota-exceeded` (403),
+    `invalid-input` (400),
     `not-found` (404), `conflict` (409), `policy-denied` (422, with
     `ruleIds`), `policy-pending` (422), `unpinned` (422, artifact reference
-    unresolvable to a digest), `unsigned` (422), `policy-precheck-unavailable`
+    unresolvable to a digest), `unsigned` (422), `sandbox-invalid` (422,
+    SandboxRun allowlist/validation refusal, OQ-studio-03),
+    `policy-precheck-unavailable`
     (503, retryable), `policy-enforcement-absent` (503).
 servers:
   - url: http://localhost:8080
@@ -32,6 +35,8 @@ tags:
   - name: releases
   - name: definitions
   - name: audit
+  - name: sandboxes
+  - name: fleet
   - name: meta
 security:
   - bearerAuth: []
@@ -77,7 +82,7 @@ paths:
   /v1/auth/sessions:
     post:
       tags: [auth]
-      summary: Exchange an OIDC ID token for a Core session (D-core-02)
+      summary: Exchange an OIDC ID token for a Core session
       description: |
         Public (+ID token). Verifies the ID token (issuer, aud, signature via
         cached IdP JWKS), JIT-provisions the user (issuer+sub) and syncs the
@@ -167,7 +172,7 @@ paths:
   /v1/auth/bootstrap/session:
     post:
       tags: [auth]
-      summary: First-run bootstrap session (D-core-13)
+      summary: First-run bootstrap session
       description: |
         Single-use, 24 h bootstrap token → platform-admin session. The token
         burns on first session creation; the session holds no other powers
@@ -230,7 +235,7 @@ paths:
           $ref: "#/components/responses/Problem"
     post:
       tags: [iam]
-      summary: Create a workspace (platform admin only; D-core-03 platform scope)
+      summary: Create a workspace (platform admin only)
       operationId: createWorkspace
       x-required-role: PA
       parameters:
@@ -296,7 +301,7 @@ paths:
           $ref: "#/components/responses/Problem"
     delete:
       tags: [iam]
-      summary: Soft-delete a workspace (7-day grace, S4.4)
+      summary: Soft-delete a workspace (7-day grace)
       operationId: deleteWorkspace
       x-required-role: PA
       parameters:
@@ -330,7 +335,7 @@ paths:
           $ref: "#/components/responses/Problem"
     post:
       tags: [iam]
-      summary: Create a project (namespace auto-assigned per S3.4)
+      summary: Create a project (namespace auto-assigned)
       operationId: createProject
       x-required-role: A
       parameters:
@@ -374,7 +379,7 @@ paths:
           $ref: "#/components/responses/Problem"
     patch:
       tags: [iam]
-      summary: Update a project (displayName/status)
+      summary: Update a project (status)
       operationId: patchProject
       x-required-role: A
       parameters:
@@ -385,8 +390,12 @@ paths:
           application/json:
             schema:
               type: object
+              required: [status]
               properties:
-                displayName: { type: string, maxLength: 128 }
+                status:
+                  type: string
+                  enum: [active, suspended]
+                  description: Zero-migration status patch (projects.status is free text); displayName is spec-deferred.
       responses:
         "200":
           description: Updated project.
@@ -826,6 +835,7 @@ paths:
       x-required-role: PA
       parameters:
         - $ref: "#/components/parameters/RequestId"
+        - $ref: "#/components/parameters/IdempotencyKey"
         - name: groupId
           in: path
           required: true
@@ -949,7 +959,7 @@ paths:
         schema: { type: string, format: uuid }
     post:
       tags: [iam]
-      summary: Mint an api token (secret returned once; SHA-256 at rest, D-core-11)
+      summary: Mint an api token (secret returned once; SHA-256 at rest)
       operationId: createApiToken
       x-required-role: A
       parameters:
@@ -1017,7 +1027,7 @@ paths:
         - name: workspace
           in: query
           schema: { type: string }
-          description: Workspace name scoping the forwarded D-core-20 context (D13); defaults to the principal's single workspace when exactly one exists, else 422 workspace-required.
+          description: Workspace name scoping the forwarded role context; defaults to the principal's single workspace when exactly one exists, else 422 workspace-required.
         - name: q
           in: query
           schema: { type: string, maxLength: 128 }
@@ -1058,7 +1068,7 @@ paths:
         - name: workspace
           in: query
           schema: { type: string }
-          description: Workspace name scoping the forwarded D-core-20 context (D13).
+          description: Workspace name scoping the forwarded role context.
         - name: type
           in: query
           required: true
@@ -1104,7 +1114,7 @@ paths:
         - name: workspace
           in: query
           schema: { type: string }
-          description: Workspace name scoping the forwarded D-core-20 context (D13); defaults to the principal's single workspace when exactly one exists, else 422 workspace-required.
+          description: Workspace name scoping the forwarded role context; defaults to the principal's single workspace when exactly one exists, else 422 workspace-required.
       requestBody:
         required: true
         content:
@@ -1247,16 +1257,16 @@ paths:
       tags: [releases]
       summary: Deploy or rollback (F4) — resolves the artifact to a digest and writes the AgentRelease CR
       description: |
-        Deploy orchestration per design-core §6.4: authz (D) → write-ahead
-        audit (D8) → Registry resolve (type+name+ref → digest+repository) →
+        Deploy orchestration per design-core §6.4: authz → write-ahead
+        audit → Registry resolve (type+name+ref → digest+repository) →
         Gate deploy-precheck (advisory) → AgentRelease CR write → 201, or
         → 202 awaiting_approval when the pre-check parks on a
         require-approval decision (the CR is still written — §6.4).
         Problem outcomes: `unpinned` (422 — no resolvable artifact reference),
         `policy-denied` (422 + ruleIds — pre-check deny, no CR write),
         `policy-pending` (422 — artifact publish decision outstanding),
-        `policy-enforcement-absent` (503 — Gate validating webhook absent,
-        S-core-2.6), `conflict` (409 — concurrent modification; refetch +
+        `policy-enforcement-absent` (503 — Gate validating webhook absent),
+        `conflict` (409 — concurrent modification; refetch +
         retry). Rollback = POST referencing a previous release's digest (new
         revision, never in-place mutation). Re-deploying an existing release
         name is a new revision of the same CR (§5.2 rule 4): the superseded
@@ -1485,7 +1495,7 @@ paths:
   /v1/audit:
     get:
       tags: [audit]
-      summary: Query platform audit (hash-chained, D8)
+      summary: Query platform audit (hash-chained)
       operationId: queryAudit
       x-required-role: PA
       parameters:
@@ -1571,7 +1581,7 @@ paths:
         - name: workspace
           in: query
           schema: { type: string }
-          description: Workspace name scoping the forwarded D-core-20 context (D13); defaults to the principal's single workspace when exactly one exists, else 422 workspace-required.
+          description: Workspace name scoping the forwarded role context; defaults to the principal's single workspace when exactly one exists, else 422 workspace-required.
         - name: status
           in: query
           schema: { type: string }
@@ -1652,6 +1662,352 @@ paths:
           description: Invariant refusal (approval-refused) — superseded, expired, or already decided; detail carries the refusal verbatim.
         default:
           $ref: "#/components/responses/Problem"
+  /v1/sandboxes:
+    post:
+      tags: [sandboxes]
+      summary: Provision a sandbox test run (OQ-studio-03) — validate, write the lease Secret, write the SandboxRun CR
+      description: |
+        The studio executor's provision path (design-studio §5.2, D-13):
+        studio composes the SandboxRun CR and Core writes it via Core's SA —
+        studio never touches the API server. The body carries the composed CR
+        and the run-scoped gateway lease token; the token is written ONLY
+        into the `weftplane-system` Secret named by
+        `spec.gatewayLease.secretName` (key `token`) and never appears in the
+        CR, logs, or audit. Validation is a strict allowlist: unknown fields
+        are refused; `definition` must be JSON ≤ 256KiB whose sha256 equals
+        `spec.definitionDigest`; `ttl` ≤ 8h; `egressProfile` must be
+        `gateway+lens`; the name must be `sbx-*`; resources must be positive;
+        optional `budget` caps are never negative (zero composes as absent);
+        `spec.gatewayLease.secretName` is pinned to the derived
+        `wp-sbx-<suffix>-lease`.
+        Idempotent per Idempotency-Key; a live duplicate name is `conflict`
+        (409). The `wp-sbx-*` workload namespace is created by the Operator
+        (§5.2 step 4). Problem outcomes: `sandbox-invalid` (422),
+        `conflict` (409), `kube-unavailable` (503).
+      operationId: provisionSandbox
+      x-required-role: sandbox.write
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sandbox, leaseToken]
+              properties:
+                sandbox: { $ref: "#/components/schemas/SandboxRunInput" }
+                leaseToken:
+                  type: string
+                  maxLength: 8192
+                  description: The run-scoped gateway lease; stored only in the lease Secret.
+      responses:
+        "201":
+          description: CR written; the Operator reconciles toward Ready.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, namespace]
+                properties:
+                  name: { type: string, pattern: '^sbx-' }
+                  namespace: { type: string, description: The wp-sbx-* namespace the Operator creates. }
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/sandboxes/{name}:
+    parameters:
+      - $ref: "#/components/parameters/RequestId"
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, pattern: '^sbx-' }
+    get:
+      tags: [sandboxes]
+      summary: Sandbox status relayed from CR conditions
+      description: |
+        Reads the SandboxRun CR status (Operator-owned conditions). 404 until
+        the CR exists — the studio executor treats 404 as retryable backoff
+        while provisioning. Requires `sandbox.read` scoped to the CR's
+        workspace.
+      operationId: getSandbox
+      x-required-role: sandbox.read
+      responses:
+        "200":
+          description: The sandbox's provisioning state.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sandbox" }
+        "404":
+          description: No such CR (retryable while provisioning).
+        "503":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/sandboxes/{name}/teardown:
+    post:
+      tags: [sandboxes]
+      summary: Request teardown (deletes the SandboxRun CR; the Operator's finalizer does the rest)
+      description: |
+        Idempotent: repeat calls (including after the CR is gone) answer 202.
+        Lease revocation, budget close, and namespace deletion are the
+        Operator's finalizer (design-studio §5.6).
+      operationId: teardownSandbox
+      x-required-role: sandbox.write
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "202":
+          description: Teardown requested (or already complete).
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name]
+                properties:
+                  name: { type: string }
+        "403":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/clusters:
+    parameters:
+      - $ref: "#/components/parameters/RequestId"
+    get:
+      tags: [fleet]
+      summary: List workload clusters
+      description: |
+        Platform-admin only (the same platform-iam guard family as
+        registration). Agent-connectivity view: every non-revoked cluster
+        with its registry status and last agent sighting.
+      operationId: listClusters
+      x-required-role: PA
+      responses:
+        "200":
+          description: The non-revoked clusters, name-ordered.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ClusterSummary" }
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [fleet]
+      summary: Register a workload cluster (F6)
+      description: |
+        Platform-admin only. Creates the cluster registry row and stages its
+        one-time bootstrap token (≤ 30 d validity, SHA-256 at rest). The
+        token is returned exactly once — stage it in the target namespace
+        as the Agent chart's bootstrap Secret (ADMINISTRATION §6.3).
+      operationId: registerCluster
+      x-required-role: PA
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClusterCreate" }
+      responses:
+        "201":
+          description: Cluster registered; the bootstrap token is shown once.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cluster" }
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/clusters/{name}:
+    parameters:
+      - $ref: "#/components/parameters/RequestId"
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, maxLength: 255 }
+    get:
+      tags: [fleet]
+      summary: Cluster detail
+      description: |
+        Platform-admin only. Registry identity, labels, and last agent
+        sighting for one cluster. Retired clusters remain readable and
+        report `status: retired`; an unknown name is 404.
+      operationId: getCluster
+      x-required-role: PA
+      responses:
+        "200":
+          description: The cluster registry row.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterDetail" }
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [fleet]
+      summary: Retire a workload cluster
+      description: |
+        Platform-admin only. Sets `revoked_at` and `status: retired`, and
+        revokes every unused bootstrap token for the cluster in the same
+        transaction. Idempotent: an already-retired cluster is also 204
+        (no second audit row). Agents holding burned tokens are not
+        retroactively cut off here — retire the Agent workload separately.
+      operationId: deleteCluster
+      x-required-role: PA
+      responses:
+        "204":
+          description: Cluster retired (or already retired).
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/clusters/{name}:rotate-token:
+    parameters:
+      - $ref: "#/components/parameters/RequestId"
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, maxLength: 255 }
+    post:
+      tags: [fleet]
+      summary: Rotate a cluster's bootstrap token
+      description: |
+        Platform-admin only. Revokes the cluster's prior unused bootstrap
+        tokens and stages a fresh single-use `wfp_abt_` token (≤ 30 d
+        validity, SHA-256 at rest). The new token is returned exactly once
+        and must be staged before the Agent re-registers. Missing or
+        retired clusters are 404.
+      operationId: rotateClusterToken
+      x-required-role: PA
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "201":
+          description: Replacement token staged; shown once.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterBootstrapToken" }
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/clusters/{name}/identity_mappings:
+    parameters:
+      - $ref: "#/components/parameters/RequestId"
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, maxLength: 255 }
+    get:
+      tags: [fleet]
+      summary: List identity mappings
+      description: |
+        Platform-admin only. Lists the cluster's Kubernetes-principal →
+        Core-user mappings, oldest-first. A missing cluster is 404.
+
+        Gate resolves mappings by k8s principal alone; `cluster_name` is
+        recorded for provenance and is not part of the lookup key.
+      operationId: listIdentityMappings
+      x-required-role: PA
+      responses:
+        "200":
+          description: The cluster's mappings.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/IdentityMapping" }
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [fleet]
+      summary: Upsert an identity mapping
+      description: |
+        Platform-admin only. Creates or overwrites the mapping for
+        (`cluster_name`, `k8s_principal`). `principalId` must name an
+        active human user (`iam.users`); disabled users and service
+        accounts are refused with 422 `invalid-principal`. A missing
+        cluster is 404.
+      operationId: upsertIdentityMapping
+      x-required-role: PA
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IdentityMappingCreate" }
+      responses:
+        "201":
+          description: Mapping created or overwritten.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityMapping" }
+        "404":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/clusters/{name}/identity_mappings/{principal}:
+    parameters:
+      - $ref: "#/components/parameters/RequestId"
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, maxLength: 255 }
+      - name: principal
+        in: path
+        required: true
+        description: |
+          The Kubernetes principal, URL-encoded (e.g.
+          `system%3Aserviceaccount%3Adefault%3Asa`).
+        schema: { type: string, maxLength: 255 }
+    delete:
+      tags: [fleet]
+      summary: Delete an identity mapping
+      description: |
+        Platform-admin only. Removes the mapping for the given k8s
+        principal. Idempotent: an absent mapping is also 204 (no audit
+        row). A missing cluster is 404.
+      operationId: deleteIdentityMapping
+      x-required-role: PA
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: Mapping removed (or already absent).
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
 components:
   securitySchemes:
     bearerAuth:
@@ -1661,7 +2017,7 @@ components:
       description: Core access JWT (aud=weftplane-core) or `wfp_` api token.
   headers:
     RequestId:
-      description: Echoed or generated request id (D2).
+      description: Echoed or generated request id.
       schema: { type: string }
   parameters:
     RequestId:
@@ -1765,6 +2121,52 @@ components:
       properties:
         token: { type: string, description: Single-use 24 h bootstrap token. }
         client: { type: string, enum: [cli, console] }
+        provision:
+          type: boolean
+          default: true
+          description: |
+            First-run provisioning (default true). When true, the same
+            transaction that burns the token also upserts the bootstrap
+            user, grants the platform-scope admin binding, creates or
+            adopts workspace `default` and project `default`, and grants
+            the bootstrap user workspace-scope `admin` on `default`.
+            When false, only the bootstrap user, platform admin binding,
+            and session are created. Any provisioning failure rolls the
+            token burn back — the token stays usable.
+    BootstrapProvisioned:
+      type: object
+      required: [workspace, project, binding, report]
+      properties:
+        workspace: { $ref: "#/components/schemas/ProvisionedResource" }
+        project: { $ref: "#/components/schemas/ProvisionedResource" }
+        binding: { $ref: "#/components/schemas/ProvisionedBinding" }
+        report:
+          type: array
+          items: { type: string }
+          description: |
+            Human-readable outcome lines mirroring the audit messages, e.g.
+            `workspace default created`, `project default created`,
+            `workspace admin binding created`.
+    ProvisionedResource:
+      type: object
+      required: [name, id, status]
+      properties:
+        name: { type: string, example: default }
+        id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [created, existing]
+          description: created on first run; existing when adopted idempotently.
+    ProvisionedBinding:
+      type: object
+      required: [role, scope, status]
+      properties:
+        role: { type: string, const: admin }
+        scope: { type: string, const: workspace }
+        status:
+          type: string
+          enum: [created, existing]
+          description: created on first run; existing when the grant was already present.
     SessionCreated:
       type: object
       required: [accessToken, refreshToken, tokenType, expiresAt, principal]
@@ -1774,6 +2176,13 @@ components:
         tokenType: { type: string, const: Bearer }
         expiresAt: { type: string, format: date-time }
         principal: { $ref: "#/components/schemas/Principal" }
+        provisioned:
+          allOf:
+            - $ref: "#/components/schemas/BootstrapProvisioned"
+          description: |
+            Present only on the bootstrap-session response with
+            provision=true; omitted entirely when provision=false. Purely
+            additive — all other response fields are unchanged.
     Principal:
       type: object
       required: [type, id]
@@ -1879,8 +2288,8 @@ components:
         namespace:
           type: string
           readOnly: true
-          description: wp-{ws}-{proj}-{hash8} per S3.4 (D4).
-        status: { type: string, enum: [active] }
+          description: wp-{ws}-{proj}-{hash8}.
+        status: { type: string, enum: [active, suspended] }
         createdAt: { type: string, format: date-time, readOnly: true }
     ProjectCreate:
       type: object
@@ -2063,7 +2472,7 @@ components:
         expiresAt:
           type: string
           format: date-time
-          description: Mandatory expiry (S3.3); default 90 d, max 365 d.
+          description: Mandatory expiry; default 90 d, max 365 d.
     ApiTokenCreated:
       type: object
       required: [id, name, tokenPrefix, token, expiresAt]
@@ -2237,7 +2646,7 @@ components:
         score: { type: number }
     ArtifactFacets:
       type: object
-      description: Facet counts consistent with the scoping predicate (S1.2).
+      description: Facet counts consistent with the scoping predicate.
       required: [types, curations, labels, sigVerified]
       properties:
         types:
@@ -2252,7 +2661,7 @@ components:
         sigVerified: { type: integer }
     ValueSource:
       type: object
-      description: Exactly one of value | secretKeyRef (D10); enforced server-side.
+      description: Exactly one of value | secretKeyRef; enforced server-side.
       properties:
         value: { type: string, maxLength: 4096 }
         secretKeyRef:
@@ -2261,19 +2670,96 @@ components:
           properties:
             name: { type: string, maxLength: 253 }
             key: { type: string, maxLength: 253, pattern: '^[-._a-zA-Z0-9]+$' }
+    SandboxRunInput:
+      type: object
+      description: |
+        The studio-composed SandboxRun CR (agents.weftplane.io/v1alpha1,
+        design-studio §5.1). Strict allowlist: unknown fields are refused
+        (422 sandbox-invalid), including metadata.namespace/labels and any
+        status block — those are Core/Operator-owned.
+      required: [apiVersion, kind, metadata, spec]
+      properties:
+        apiVersion: { type: string, enum: [agents.weftplane.io/v1alpha1] }
+        kind: { type: string, enum: [SandboxRun] }
+        metadata:
+          type: object
+          required: [name, annotations]
+          properties:
+            name:
+              type: string
+              pattern: '^sbx-[a-z0-9]([a-z0-9-]{0,48}[a-z0-9])?$'
+              description: sbx-<suffix>; the suffix names the wp-sbx-* namespace.
+            annotations:
+              type: object
+              description: 'Exactly {"weftplane.io/sandbox": "true"}.'
+              required: ["weftplane.io/sandbox"]
+              properties:
+                "weftplane.io/sandbox": { type: string, enum: ["true"] }
+        spec:
+          type: object
+          required: [workspace, project, definitionDigest, definition, ttl, resources, gatewayLease, egressProfile]
+          properties:
+            workspace: { type: string, description: Workspace name; must resolve (404 otherwise) and scopes the RBAC target. }
+            project: { type: string }
+            definitionDigest: { type: string, pattern: '^sha256:[a-f0-9]{64}$' }
+            definition:
+              type: string
+              description: The AgentDefinition JSON, ≤ 256KiB compacted, hashing (sha256) to definitionDigest.
+            ttl: { type: string, description: Hard deadline; > 0 and ≤ 8h. }
+            resources:
+              type: object
+              required: [cpu, memory, pods]
+              description: Per-namespace ResourceQuota inputs; all positive.
+              properties:
+                cpu: { type: string }
+                memory: { type: string }
+                pods: { type: integer, minimum: 1 }
+            budget:
+              type: object
+              required: [tokenCap, costCapMicros]
+              description: Applied per-run spend ceilings (§5.5); neither cap negative, a zero-value budget is stored as absent.
+              properties:
+                tokenCap: { type: integer, minimum: 0 }
+                costCapMicros: { type: integer, minimum: 0 }
+            gatewayLease:
+              type: object
+              required: [secretName]
+              properties:
+                secretName: { type: string, maxLength: 253, description: Pinned to the composer's derivation wp-sbx-<suffix>-lease; any other value is refused 422. Key "token" Secret written by Core's SA; the lease token never enters the CR. }
+            egressProfile: { type: string, enum: [gateway+lens] }
+            redaction:
+              type: object
+              properties:
+                ruleset: { type: integer, description: Lens ruleset applied to run data. }
+            telemetry:
+              type: object
+              properties:
+                ingest: { type: boolean, description: Toggles the lens-ingest egress allowlist entry. }
+    Sandbox:
+      type: object
+      required: [name, namespace]
+      properties:
+        name: { type: string, pattern: '^sbx-' }
+        namespace: { type: string, description: The wp-sbx-* workload namespace (status-stamped once the Operator reconciles, derived from the name before that). }
+        conditions:
+          type: array
+          description: Operator-owned conditions (Provisioned, Ready, TeardownComplete).
+          items: { type: object }
+        provisionedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
     DeployRequest:
       type: object
       required: [project, name, artifact]
       properties:
-        project: { type: string, description: Project name; Core maps to the S3.4 namespace. }
+        project: { type: string, description: Project name; Core maps to the project namespace. }
         name:
           type: string
           maxLength: 253
-          description: Release name (AgentRelease metadata.name). Deviation D1 — §5.3 omits it.
+          description: Release name (AgentRelease metadata.name); §5.3 omits it.
         artifact:
           type: object
           required: [type, name]
-          description: Exactly one of digest | version | channel — Core resolves any channel to a digest at write time (D-op-01) via Registry /v1/resolve; unresolvable → 422 unpinned. A client-supplied digest is still resolved through Registry (repository + verification metadata) and validated. For type=mcp this rule does not apply — the `mcp` source block is the pin (required for type=mcp, C-3).
+          description: Exactly one of digest | version | channel — Core resolves any channel to a digest at write time via Registry /v1/resolve; unresolvable → 422 unpinned. A client-supplied digest is still resolved through Registry (repository + verification metadata) and validated. For type=mcp this rule does not apply — the `mcp` source block is the pin (required for type=mcp, C-3).
           properties:
             type: { type: string, enum: [agent, mcp, skill, prompt] }
             name: { type: string, maxLength: 255 }
@@ -2287,11 +2773,11 @@ components:
         target:
           type: object
           properties:
-            cluster: { type: string, description: T2 routes to Fleet placement; T1 absent-or-management-cluster else 422 (S-op-2.6). }
+            cluster: { type: string, description: T2 routes to Fleet placement; T1 absent-or-management-cluster else 422. }
             replicas: { type: integer, minimum: 0, maximum: 99 }
         runtime:
           type: object
-          description: Optional; Core defaults adapter=kagent, serviceAccountName=default. Deviation D2 — §5.3 lacks it; the frozen CR requires these at write.
+          description: Optional; Core defaults adapter=kagent, serviceAccountName=default. §5.3 lacks it; the frozen CR requires these at write.
           properties:
             adapter: { type: string, enum: [kagent, custom-agent] }
             serviceAccountName: { type: string, maxLength: 253 }
@@ -2336,7 +2822,7 @@ components:
                 command: { type: array, items: { type: string } }
                 args: { type: array, items: { type: string } }
                 port: { type: integer, minimum: 1, maximum: 65535, default: 8080 }
-                args_from: { type: object, description: ConfigMapKeyRef — plain-data args only (D10). }
+                args_from: { type: object, description: ConfigMapKeyRef — plain-data args only. }
             remote:
               type: object
               required: [url]
@@ -2361,7 +2847,7 @@ components:
               description: { type: string, maxLength: 1024 }
         headersFrom:
           type: array
-          description: Auth headers; secrets ONLY via secretKeyRef (D10).
+          description: Auth headers; secrets ONLY via secretKeyRef.
           items:
             type: object
             required: [name, secretKeyRef]
@@ -2467,7 +2953,7 @@ components:
         name: { type: string, maxLength: 253, pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$' }
         project:
           type: string
-          description: Project the definition's CR namespace comes from (deviation D11 — §5.2 has workspace-level definition endpoints but the frozen CRDs are project-namespaced). Optional when the workspace has exactly one project; 422 project-required when ambiguous.
+          description: Project the definition's CR namespace comes from (§5.2 has workspace-level definition endpoints but the frozen CRDs are project-namespaced). Optional when the workspace has exactly one project; 422 project-required when ambiguous.
         spec: { $ref: "#/components/schemas/AgentDefinitionSpec" }
     AgentDefinitionSpec:
       type: object
@@ -2496,7 +2982,7 @@ components:
           type: object
           required: [provider, model]
           properties:
-            provider: { type: string, maxLength: 64, description: Open string (D-op-05). }
+            provider: { type: string, maxLength: 64, description: Open string. }
             model: { type: string, maxLength: 255 }
             apiKeySecretRef:
               type: object
@@ -2608,3 +3094,59 @@ components:
         headHash: { type: [string, "null"], description: Hex-encoded chain head. }
         verifiedRows: { type: integer }
         lastAnchoredAt: { type: [string, "null"], format: date-time }
+    ClusterCreate:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 255, description: Cluster name (citext-unique); the Agent's cluster.name default. }
+        labels:
+          type: object
+          additionalProperties: true
+          description: Free-form labels stored with the registry row.
+    Cluster:
+      type: object
+      required: [id, name, status, labels, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [registered, connected, unreachable, retired] }
+        labels: { type: object, additionalProperties: true }
+        bootstrapToken: { type: string, description: One-time wfp_abt_ token; returned only on registration. }
+        createdAt: { type: string, format: date-time }
+    ClusterSummary:
+      type: object
+      required: [id, name, status, lastSeen]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [registered, connected, unreachable, retired] }
+        lastSeen: { type: [string, "null"], format: date-time, description: Last agent sighting; null until first contact. }
+    ClusterDetail:
+      type: object
+      required: [id, name, status, labels, lastSeen, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [registered, connected, unreachable, retired] }
+        labels: { type: object, additionalProperties: true }
+        lastSeen: { type: [string, "null"], format: date-time, description: Last agent sighting; null until first contact. }
+        createdAt: { type: string, format: date-time }
+    ClusterBootstrapToken:
+      type: object
+      required: [bootstrapToken, expiresAt]
+      properties:
+        bootstrapToken: { type: string, description: One-time wfp_abt_ token; returned only once, on rotation. }
+        expiresAt: { type: string, format: date-time }
+    IdentityMapping:
+      type: object
+      required: [k8sPrincipal, principalId, createdAt]
+      properties:
+        k8sPrincipal: { type: string, description: Kubernetes principal (e.g. a user or service-account name). }
+        principalId: { type: [string, "null"], format: uuid, description: Mapped Core user id. }
+        createdAt: { type: string, format: date-time }
+    IdentityMappingCreate:
+      type: object
+      required: [k8sPrincipal, principalId]
+      properties:
+        k8sPrincipal: { type: string, maxLength: 255 }
+        principalId: { type: string, format: uuid, description: Must be an active iam.users row (not a service account). }

@@ -26,7 +26,7 @@ function testConfig(overrides: Partial<Config> = {}): Config {
   };
 }
 
-function sessionCreated(accessToken: string, refreshToken: string): unknown {
+function sessionCreated(accessToken: string, refreshToken: string): Record<string, unknown> {
   return {
     accessToken,
     refreshToken,
@@ -111,6 +111,59 @@ describe("BFF closed route set", () => {
     expect(res.status).toBe(200);
     const [path] = core.mock.calls[0] as [string];
     expect(path).toBe("/v1/auth/bootstrap/session");
+  });
+
+  it("passes the pinned bootstrap provisioning shape through unchanged", async () => {
+    const access = jwt(900);
+    const provisioned = {
+      workspace: { name: "default", id: "11111111-1111-1111-1111-111111111111", status: "created" },
+      project: { name: "default", id: "22222222-2222-2222-2222-222222222222", status: "created" },
+      binding: { role: "admin", scope: "workspace", status: "created" },
+      report: ["workspace default created", "project default created", "workspace admin binding created"],
+    };
+    core.mockResolvedValue(
+      new Response(JSON.stringify({ ...sessionCreated(access, "wfp_srt_ppp"), provisioned }), { status: 201 }),
+    );
+    const res = await fetch(`${base}/auth/session/pickup`, {
+      method: "POST",
+      headers: { ...H, "content-type": "application/json" },
+      body: JSON.stringify({ kind: "bootstrap", token: "wfp_bootstrap_x" }),
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { provisioned: unknown }).provisioned).toEqual(provisioned);
+  });
+
+  it("forwards extra provisioned fields from a newer Core without interpreting them", async () => {
+    const access = jwt(900);
+    const provisioned = {
+      workspace: { name: "default", id: "11111111-1111-1111-1111-111111111111", status: "existing" },
+      project: { name: "default", id: "22222222-2222-2222-2222-222222222222", status: "existing" },
+      binding: { role: "admin", scope: "workspace", status: "existing" },
+      report: ["workspace default existing"],
+      futureField: { hint: "keep me" },
+    };
+    core.mockResolvedValue(
+      new Response(JSON.stringify({ ...sessionCreated(access, "wfp_srt_ppp2"), provisioned }), { status: 201 }),
+    );
+    const res = await fetch(`${base}/auth/session/pickup`, {
+      method: "POST",
+      headers: { ...H, "content-type": "application/json" },
+      body: JSON.stringify({ kind: "bootstrap", token: "wfp_bootstrap_x" }),
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { provisioned: unknown }).provisioned).toEqual(provisioned);
+  });
+
+  it("does not synthesize provisioned when Core omits it", async () => {
+    const access = jwt(900);
+    core.mockResolvedValue(new Response(JSON.stringify(sessionCreated(access, "wfp_srt_nopp")), { status: 201 }));
+    const res = await fetch(`${base}/auth/session/pickup`, {
+      method: "POST",
+      headers: { ...H, "content-type": "application/json" },
+      body: JSON.stringify({ kind: "bootstrap", token: "wfp_bootstrap_x" }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).not.toHaveProperty("provisioned");
   });
 
   it("surfaces core problems on pickup verbatim", async () => {

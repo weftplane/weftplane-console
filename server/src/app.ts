@@ -313,6 +313,7 @@ export function createApp(cfg: Config, deps: Deps): Server {
             accessToken: created.accessToken,
             expiresAt: created.expiresAt,
             principal: created.principal,
+            ...(created.provisioned !== undefined ? { provisioned: created.provisioned } : {}),
           });
         } catch (err) {
           if (err instanceof ProblemError) sendProblem(res, err.status, err.problem.type, err.problem.title);

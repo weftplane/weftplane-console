@@ -2,10 +2,13 @@ import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { Problem } from "../api/client.js";
 import { ProblemBanner } from "../components/ProblemBanner.js";
+import { provisionedWorkspaceName } from "../lib/provisioned.js";
 import { useSession } from "../state/session.jsx";
+import { useWorkspaces } from "../state/workspace.jsx";
 
 export function LoginPage() {
   const { status, loginPickup, idpEnabled, pickupEnabled } = useSession();
+  const { reload: reloadWorkspaces, select: selectWorkspace } = useWorkspaces();
   const navigate = useNavigate();
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
@@ -21,7 +24,11 @@ export function LoginPage() {
     setBusy(true);
     setProblem(null);
     try {
-      await loginPickup(kind, token.trim());
+      const doc = await loginPickup(kind, token.trim());
+      if (kind === "bootstrap" && doc.provisioned) {
+        await reloadWorkspaces();
+        selectWorkspace(provisionedWorkspaceName(doc.provisioned));
+      }
       navigate("/", { replace: true });
     } catch (err) {
       setProblem(
@@ -47,11 +54,19 @@ export function LoginPage() {
       {pickupEnabled ? (
         <form className="login-form" onSubmit={(e) => submit("id_token", e)}>
           <h2>Session pickup</h2>
-          <p className="muted">
+          <p className="muted" id="pickup-note">
             No IdP is deployed in this environment yet. Paste an OIDC ID token
             (exchanged at <code>POST /v1/auth/sessions</code>) or a one-time
             bootstrap token (<code>POST /v1/auth/bootstrap/session</code>).
             Both are forwarded verbatim to Core — the BFF holds no secrets.
+          </p>
+          <p className="muted" id="bootstrap-note">
+            The bootstrap token is <strong>single-use</strong>: it burns on the
+            first successful sign-in. Use <strong>either</strong> this form{" "}
+            <strong>or</strong> <code>wftctl login --bootstrap-token</code> —{" "}
+            <strong>not both</strong>. Signing in with a bootstrap token
+            provisions the default workspace, project, and workspace-admin
+            binding.
           </p>
           <label htmlFor="pickup-token">Token</label>
           <textarea
@@ -59,15 +74,21 @@ export function LoginPage() {
             rows={4}
             value={token}
             onChange={(e) => setToken(e.target.value)}
+            aria-describedby="pickup-note bootstrap-note"
             autoComplete="off"
             spellCheck={false}
             required
           />
           <div className="login-actions">
-            <button type="submit" disabled={busy || !token.trim()}>
+            <button type="submit" disabled={busy || !token.trim()} aria-describedby="pickup-note">
               Sign in with ID token
             </button>
-            <button type="button" disabled={busy || !token.trim()} onClick={(e) => submit("bootstrap", e)}>
+            <button
+              type="button"
+              disabled={busy || !token.trim()}
+              aria-describedby="bootstrap-note"
+              onClick={(e) => submit("bootstrap", e)}
+            >
               Sign in with bootstrap token
             </button>
           </div>
