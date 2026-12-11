@@ -38,13 +38,12 @@ export interface ProvisionedBinding {
 }
 
 // Core >= 1.0.6 returns this only on bootstrap session creation. The BFF
-// passes it through unchanged; unknown fields ride along.
+// forwards the raw object; extra fields from a newer Core are ignored here.
 export interface BootstrapProvisioned {
   workspace?: ProvisionedResource;
   project?: ProvisionedResource;
   binding?: ProvisionedBinding;
   report?: string[];
-  [key: string]: unknown;
 }
 
 export interface Whoami {

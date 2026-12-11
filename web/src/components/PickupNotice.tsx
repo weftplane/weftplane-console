@@ -31,7 +31,7 @@ export function PickupNotice({
     );
   }
 
-  const report = Array.isArray(provisioned.report) ? provisioned.report : [];
+  const report = provisioned.report ?? [];
 
   return (
     <div role="status" className="banner banner-success" aria-label="Bootstrap result">
