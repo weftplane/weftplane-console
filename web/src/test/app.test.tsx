@@ -158,10 +158,10 @@ describe("login copy and bootstrap provisioning", () => {
     render(
       <PickupNotice
         provisioned={{
-          workspace: "default",
-          project: "default",
-          binding: { scope: "workspace", name: "workspace-admin" },
-          report: ["workspace default created", { resource: "project", name: "default", action: "created" }],
+          workspace: { name: "default", id: "w1", status: "created" },
+          project: { name: "default", id: "p1", status: "created" },
+          binding: { role: "admin", scope: "workspace", status: "created" },
+          report: ["workspace default created", "project default created", "workspace admin binding created"],
         }}
         onDismiss={() => undefined}
       />,

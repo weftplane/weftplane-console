@@ -1,5 +1,5 @@
 import type { BootstrapProvisioned } from "../api/types.js";
-import { provisionedWorkspaceName, reportEntryLabel, scalarLabel } from "../lib/provisioned.js";
+import { provisionedProjectName, provisionedWorkspaceName } from "../lib/provisioned.js";
 
 export function PickupNotice({
   provisioned,
@@ -32,7 +32,6 @@ export function PickupNotice({
   }
 
   const report = Array.isArray(provisioned.report) ? provisioned.report : [];
-  const project = scalarLabel(provisioned.project) ?? "default";
 
   return (
     <div role="status" className="banner banner-success" aria-label="Bootstrap result">
@@ -44,12 +43,12 @@ export function PickupNotice({
         <div className="banner-meta">
           <div>
             Provisioned workspace <code>{provisionedWorkspaceName(provisioned)}</code>, project{" "}
-            <code>{project}</code>, and the workspace-admin binding.
+            <code>{provisionedProjectName(provisioned)}</code>, and the workspace-admin binding.
           </div>
           {report.length > 0 ? (
             <ul className="provisioned-report">
               {report.map((entry, i) => (
-                <li key={i}>{reportEntryLabel(entry)}</li>
+                <li key={i}>{entry}</li>
               ))}
             </ul>
           ) : null}

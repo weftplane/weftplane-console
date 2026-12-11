@@ -5,26 +5,25 @@ export interface Principal {
   email?: string;
 }
 
-export type ProvisionedReportEntry =
-  | string
-  | {
-      resource?: string;
-      kind?: string;
-      name?: string;
-      action?: string;
-      status?: string;
-      message?: string;
-      detail?: string;
-      [key: string]: unknown;
-    };
+export interface ProvisionedResource {
+  name: string;
+  id?: string;
+  status: "created" | "existing";
+}
 
-// Returned only by bootstrap session creation on newer Core. The BFF forwards
-// this object verbatim; it does not interpret the fields.
+export interface ProvisionedBinding {
+  role: string;
+  scope: string;
+  status: "created" | "existing";
+}
+
+// Returned only by bootstrap session creation on Core >= 1.0.6. The BFF
+// forwards this object verbatim; unknown fields ride along unchanged.
 export interface BootstrapProvisioned {
-  workspace?: unknown;
-  project?: unknown;
-  binding?: unknown;
-  report?: ProvisionedReportEntry[];
+  workspace?: ProvisionedResource;
+  project?: ProvisionedResource;
+  binding?: ProvisionedBinding;
+  report?: string[];
   [key: string]: unknown;
 }
 

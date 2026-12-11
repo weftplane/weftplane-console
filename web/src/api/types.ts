@@ -25,26 +25,25 @@ export interface RoleBinding {
   createdAt: string;
 }
 
-export type ProvisionedReportEntry =
-  | string
-  | {
-      resource?: string;
-      kind?: string;
-      name?: string;
-      action?: string;
-      status?: string;
-      message?: string;
-      detail?: string;
-      [key: string]: unknown;
-    };
+export interface ProvisionedResource {
+  name: string;
+  id?: string;
+  status: "created" | "existing";
+}
 
-// Core returns this only on bootstrap session creation (newer Core). The BFF
-// passes it through unchanged; the UI renders known keys and ignores extras.
+export interface ProvisionedBinding {
+  role: string;
+  scope: string;
+  status: "created" | "existing";
+}
+
+// Core >= 1.0.6 returns this only on bootstrap session creation. The BFF
+// passes it through unchanged; unknown fields ride along.
 export interface BootstrapProvisioned {
-  workspace?: unknown;
-  project?: unknown;
-  binding?: unknown;
-  report?: ProvisionedReportEntry[];
+  workspace?: ProvisionedResource;
+  project?: ProvisionedResource;
+  binding?: ProvisionedBinding;
+  report?: string[];
   [key: string]: unknown;
 }
 

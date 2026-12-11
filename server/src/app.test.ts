@@ -116,14 +116,10 @@ describe("BFF closed route set", () => {
   it("passes bootstrap provisioning through unchanged", async () => {
     const access = jwt(900);
     const provisioned = {
-      workspace: "default",
-      project: "default",
-      binding: { scope: "workspace", workspace: "default", role: { name: "workspace-admin" } },
-      report: [
-        { resource: "workspace", name: "default", action: "created" },
-        { resource: "project", name: "default", action: "created" },
-        { resource: "binding", name: "workspace-admin", action: "created" },
-      ],
+      workspace: { name: "default", id: "11111111-1111-1111-1111-111111111111", status: "created" },
+      project: { name: "default", id: "22222222-2222-2222-2222-222222222222", status: "created" },
+      binding: { role: "admin", scope: "workspace", status: "created" },
+      report: ["workspace default created", "project default created", "workspace admin binding created"],
       extension: { untouched: true },
     };
     core.mockResolvedValue(
