@@ -66,7 +66,7 @@ export interface paths {
         get: operations["listSessions"];
         put?: never;
         /**
-         * Exchange an OIDC ID token for a Core session (D-core-02)
+         * Exchange an OIDC ID token for a Core session
          * @description Public (+ID token). Verifies the ID token (issuer, aud, signature via
          *     cached IdP JWKS), JIT-provisions the user (issuer+sub) and syncs the
          *     `groups` claim, then mints a 30-day session with a 15-minute access
@@ -129,7 +129,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * First-run bootstrap session (D-core-13)
+         * First-run bootstrap session
          * @description Single-use, 24 h bootstrap token → platform-admin session. The token
          *     burns on first session creation; the session holds no other powers
          *     until it creates the first workspace and a human admin binding.
@@ -168,7 +168,7 @@ export interface paths {
         /** List workspaces visible to the caller */
         get: operations["listWorkspaces"];
         put?: never;
-        /** Create a workspace (platform admin only; D-core-03 platform scope) */
+        /** Create a workspace (platform admin only) */
         post: operations["createWorkspace"];
         delete?: never;
         options?: never;
@@ -191,7 +191,7 @@ export interface paths {
         get: operations["getWorkspace"];
         put?: never;
         post?: never;
-        /** Soft-delete a workspace (7-day grace, S4.4) */
+        /** Soft-delete a workspace (7-day grace) */
         delete: operations["deleteWorkspace"];
         options?: never;
         head?: never;
@@ -213,7 +213,7 @@ export interface paths {
         /** List projects in a workspace */
         get: operations["listProjects"];
         put?: never;
-        /** Create a project (namespace auto-assigned per S3.4) */
+        /** Create a project (namespace auto-assigned) */
         post: operations["createProject"];
         delete?: never;
         options?: never;
@@ -241,7 +241,7 @@ export interface paths {
         delete: operations["deleteProject"];
         options?: never;
         head?: never;
-        /** Update a project (displayName/status) */
+        /** Update a project (status) */
         patch: operations["patchProject"];
         trace?: never;
     };
@@ -540,7 +540,7 @@ export interface paths {
         /** List api tokens (metadata only — never the secret) */
         get: operations["listApiTokens"];
         put?: never;
-        /** Mint an api token (secret returned once; SHA-256 at rest, D-core-11) */
+        /** Mint an api token (secret returned once; SHA-256 at rest) */
         post: operations["createApiToken"];
         delete?: never;
         options?: never;
@@ -714,16 +714,16 @@ export interface paths {
         put?: never;
         /**
          * Deploy or rollback (F4) — resolves the artifact to a digest and writes the AgentRelease CR
-         * @description Deploy orchestration per design-core §6.4: authz (D) → write-ahead
-         *     audit (D8) → Registry resolve (type+name+ref → digest+repository) →
+         * @description Deploy orchestration per design-core §6.4: authz → write-ahead
+         *     audit → Registry resolve (type+name+ref → digest+repository) →
          *     Gate deploy-precheck (advisory) → AgentRelease CR write → 201, or
          *     → 202 awaiting_approval when the pre-check parks on a
          *     require-approval decision (the CR is still written — §6.4).
          *     Problem outcomes: `unpinned` (422 — no resolvable artifact reference),
          *     `policy-denied` (422 + ruleIds — pre-check deny, no CR write),
          *     `policy-pending` (422 — artifact publish decision outstanding),
-         *     `policy-enforcement-absent` (503 — Gate validating webhook absent,
-         *     S-core-2.6), `conflict` (409 — concurrent modification; refetch +
+         *     `policy-enforcement-absent` (503 — Gate validating webhook absent),
+         *     `conflict` (409 — concurrent modification; refetch +
          *     retry). Rollback = POST referencing a previous release's digest (new
          *     revision, never in-place mutation). Re-deploying an existing release
          *     name is a new revision of the same CR (§5.2 rule 4): the superseded
@@ -832,7 +832,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Query platform audit (hash-chained, D8) */
+        /** Query platform audit (hash-chained) */
         get: operations["queryAudit"];
         put?: never;
         post?: never;
@@ -916,6 +916,251 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sandboxes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Provision a sandbox test run (OQ-studio-03) — validate, write the lease Secret, write the SandboxRun CR
+         * @description The studio executor's provision path (design-studio §5.2, D-13):
+         *     studio composes the SandboxRun CR and Core writes it via Core's SA —
+         *     studio never touches the API server. The body carries the composed CR
+         *     and the run-scoped gateway lease token; the token is written ONLY
+         *     into the `weftplane-system` Secret named by
+         *     `spec.gatewayLease.secretName` (key `token`) and never appears in the
+         *     CR, logs, or audit. Validation is a strict allowlist: unknown fields
+         *     are refused; `definition` must be JSON ≤ 256KiB whose sha256 equals
+         *     `spec.definitionDigest`; `ttl` ≤ 8h; `egressProfile` must be
+         *     `gateway+lens`; the name must be `sbx-*`; resources must be positive;
+         *     optional `budget` caps are never negative (zero composes as absent);
+         *     `spec.gatewayLease.secretName` is pinned to the derived
+         *     `wp-sbx-<suffix>-lease`.
+         *     Idempotent per Idempotency-Key; a live duplicate name is `conflict`
+         *     (409). The `wp-sbx-*` workload namespace is created by the Operator
+         *     (§5.2 step 4). Problem outcomes: `sandbox-invalid` (422),
+         *     `conflict` (409), `kube-unavailable` (503).
+         */
+        post: operations["provisionSandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{name}": {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Sandbox status relayed from CR conditions
+         * @description Reads the SandboxRun CR status (Operator-owned conditions). 404 until
+         *     the CR exists — the studio executor treats 404 as retryable backoff
+         *     while provisioning. Requires `sandbox.read` scoped to the CR's
+         *     workspace.
+         */
+        get: operations["getSandbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{name}/teardown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request teardown (deletes the SandboxRun CR; the Operator's finalizer does the rest)
+         * @description Idempotent: repeat calls (including after the CR is gone) answer 202.
+         *     Lease revocation, budget close, and namespace deletion are the
+         *     Operator's finalizer (design-studio §5.6).
+         */
+        post: operations["teardownSandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clusters": {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List workload clusters
+         * @description Platform-admin only (the same platform-iam guard family as
+         *     registration). Agent-connectivity view: every non-revoked cluster
+         *     with its registry status and last agent sighting.
+         */
+        get: operations["listClusters"];
+        put?: never;
+        /**
+         * Register a workload cluster (F6)
+         * @description Platform-admin only. Creates the cluster registry row and stages its
+         *     one-time bootstrap token (≤ 30 d validity, SHA-256 at rest). The
+         *     token is returned exactly once — stage it in the target namespace
+         *     as the Agent chart's bootstrap Secret (ADMINISTRATION §6.3).
+         */
+        post: operations["registerCluster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clusters/{name}": {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Cluster detail
+         * @description Platform-admin only. Registry identity, labels, and last agent
+         *     sighting for one cluster. Retired clusters remain readable and
+         *     report `status: retired`; an unknown name is 404.
+         */
+        get: operations["getCluster"];
+        put?: never;
+        post?: never;
+        /**
+         * Retire a workload cluster
+         * @description Platform-admin only. Sets `revoked_at` and `status: retired`, and
+         *     revokes every unused bootstrap token for the cluster in the same
+         *     transaction. Idempotent: an already-retired cluster is also 204
+         *     (no second audit row). Agents holding burned tokens are not
+         *     retroactively cut off here — retire the Agent workload separately.
+         */
+        delete: operations["deleteCluster"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clusters/{name}:rotate-token": {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate a cluster's bootstrap token
+         * @description Platform-admin only. Revokes the cluster's prior unused bootstrap
+         *     tokens and stages a fresh single-use `wfp_abt_` token (≤ 30 d
+         *     validity, SHA-256 at rest). The new token is returned exactly once
+         *     and must be staged before the Agent re-registers. Missing or
+         *     retired clusters are 404.
+         */
+        post: operations["rotateClusterToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clusters/{name}/identity_mappings": {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List identity mappings
+         * @description Platform-admin only. Lists the cluster's Kubernetes-principal →
+         *     Core-user mappings, oldest-first. A missing cluster is 404.
+         *
+         *     Gate resolves mappings by k8s principal alone; `cluster_name` is
+         *     recorded for provenance and is not part of the lookup key.
+         */
+        get: operations["listIdentityMappings"];
+        put?: never;
+        /**
+         * Upsert an identity mapping
+         * @description Platform-admin only. Creates or overwrites the mapping for
+         *     (`cluster_name`, `k8s_principal`). `principalId` must name an
+         *     active human user (`iam.users`); disabled users and service
+         *     accounts are refused with 422 `invalid-principal`. A missing
+         *     cluster is 404.
+         */
+        post: operations["upsertIdentityMapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clusters/{name}/identity_mappings/{principal}": {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path: {
+                name: string;
+                /**
+                 * @description The Kubernetes principal, URL-encoded (e.g.
+                 *     `system%3Aserviceaccount%3Adefault%3Asa`).
+                 */
+                principal: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an identity mapping
+         * @description Platform-admin only. Removes the mapping for the given k8s
+         *     principal. Idempotent: an absent mapping is also 204 (no audit
+         *     row). A missing cluster is 404.
+         */
+        delete: operations["deleteIdentityMapping"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -968,6 +1213,51 @@ export interface components {
             token: string;
             /** @enum {string} */
             client: "cli" | "console";
+            /**
+             * @description First-run provisioning (default true). When true, the same
+             *     transaction that burns the token also upserts the bootstrap
+             *     user, grants the platform-scope admin binding, creates or
+             *     adopts workspace `default` and project `default`, and grants
+             *     the bootstrap user workspace-scope `admin` on `default`.
+             *     When false, only the bootstrap user, platform admin binding,
+             *     and session are created. Any provisioning failure rolls the
+             *     token burn back — the token stays usable.
+             * @default true
+             */
+            provision: boolean;
+        };
+        BootstrapProvisioned: {
+            workspace: components["schemas"]["ProvisionedResource"];
+            project: components["schemas"]["ProvisionedResource"];
+            binding: components["schemas"]["ProvisionedBinding"];
+            /**
+             * @description Human-readable outcome lines mirroring the audit messages, e.g.
+             *     `workspace default created`, `project default created`,
+             *     `workspace admin binding created`.
+             */
+            report: string[];
+        };
+        ProvisionedResource: {
+            /** @example default */
+            name: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description created on first run; existing when adopted idempotently.
+             * @enum {string}
+             */
+            status: "created" | "existing";
+        };
+        ProvisionedBinding: {
+            /** @constant */
+            role: "admin";
+            /** @constant */
+            scope: "workspace";
+            /**
+             * @description created on first run; existing when the grant was already present.
+             * @enum {string}
+             */
+            status: "created" | "existing";
         };
         SessionCreated: {
             /** @description Core access JWT; 15 min. */
@@ -979,6 +1269,12 @@ export interface components {
             /** Format: date-time */
             expiresAt: string;
             principal: components["schemas"]["Principal"];
+            /**
+             * @description Present only on the bootstrap-session response with
+             *     provision=true; omitted entirely when provision=false. Purely
+             *     additive — all other response fields are unchanged.
+             */
+            provisioned?: components["schemas"]["BootstrapProvisioned"];
         };
         Principal: {
             /** @enum {string} */
@@ -1070,10 +1366,10 @@ export interface components {
             /** Format: uuid */
             readonly workspaceId: string;
             name: string;
-            /** @description wp-{ws}-{proj}-{hash8} per S3.4 (D4). */
+            /** @description wp-{ws}-{proj}-{hash8}. */
             readonly namespace: string;
             /** @enum {string} */
-            status: "active";
+            status: "active" | "suspended";
             /** Format: date-time */
             readonly createdAt: string;
         };
@@ -1223,7 +1519,7 @@ export interface components {
             name: string;
             /**
              * Format: date-time
-             * @description Mandatory expiry (S3.3); default 90 d, max 365 d.
+             * @description Mandatory expiry; default 90 d, max 365 d.
              */
             expiresAt?: string;
         };
@@ -1386,7 +1682,7 @@ export interface components {
             cosignStatus: string;
             score: number;
         };
-        /** @description Facet counts consistent with the scoping predicate (S1.2). */
+        /** @description Facet counts consistent with the scoping predicate. */
         ArtifactFacets: {
             types: {
                 [key: string]: number;
@@ -1399,7 +1695,7 @@ export interface components {
             };
             sigVerified: number;
         };
-        /** @description Exactly one of value | secretKeyRef (D10); enforced server-side. */
+        /** @description Exactly one of value | secretKeyRef; enforced server-side. */
         ValueSource: {
             value?: string;
             secretKeyRef?: {
@@ -1407,12 +1703,79 @@ export interface components {
                 key: string;
             };
         };
-        DeployRequest: {
-            /** @description Project name; Core maps to the S3.4 namespace. */
-            project: string;
-            /** @description Release name (AgentRelease metadata.name). Deviation D1 — §5.3 omits it. */
+        /**
+         * @description The studio-composed SandboxRun CR (agents.weftplane.io/v1alpha1,
+         *     design-studio §5.1). Strict allowlist: unknown fields are refused
+         *     (422 sandbox-invalid), including metadata.namespace/labels and any
+         *     status block — those are Core/Operator-owned.
+         */
+        SandboxRunInput: {
+            /** @enum {string} */
+            apiVersion: "agents.weftplane.io/v1alpha1";
+            /** @enum {string} */
+            kind: "SandboxRun";
+            metadata: {
+                /** @description sbx-<suffix>; the suffix names the wp-sbx-* namespace. */
+                name: string;
+                /** @description Exactly {"weftplane.io/sandbox": "true"}. */
+                annotations: {
+                    /** @enum {string} */
+                    "weftplane.io/sandbox": "true";
+                };
+            };
+            spec: {
+                /** @description Workspace name; must resolve (404 otherwise) and scopes the RBAC target. */
+                workspace: string;
+                project: string;
+                definitionDigest: string;
+                /** @description The AgentDefinition JSON, ≤ 256KiB compacted, hashing (sha256) to definitionDigest. */
+                definition: string;
+                /** @description Hard deadline; > 0 and ≤ 8h. */
+                ttl: string;
+                /** @description Per-namespace ResourceQuota inputs; all positive. */
+                resources: {
+                    cpu: string;
+                    memory: string;
+                    pods: number;
+                };
+                /** @description Applied per-run spend ceilings (§5.5); neither cap negative, a zero-value budget is stored as absent. */
+                budget?: {
+                    tokenCap: number;
+                    costCapMicros: number;
+                };
+                gatewayLease: {
+                    /** @description Pinned to the composer's derivation wp-sbx-<suffix>-lease; any other value is refused 422. Key "token" Secret written by Core's SA; the lease token never enters the CR. */
+                    secretName: string;
+                };
+                /** @enum {string} */
+                egressProfile: "gateway+lens";
+                redaction?: {
+                    /** @description Lens ruleset applied to run data. */
+                    ruleset?: number;
+                };
+                telemetry?: {
+                    /** @description Toggles the lens-ingest egress allowlist entry. */
+                    ingest?: boolean;
+                };
+            };
+        };
+        Sandbox: {
             name: string;
-            /** @description Exactly one of digest | version | channel — Core resolves any channel to a digest at write time (D-op-01) via Registry /v1/resolve; unresolvable → 422 unpinned. A client-supplied digest is still resolved through Registry (repository + verification metadata) and validated. For type=mcp this rule does not apply — the `mcp` source block is the pin (required for type=mcp, C-3). */
+            /** @description The wp-sbx-* workload namespace (status-stamped once the Operator reconciles */
+            namespace: string;
+            /** @description Operator-owned conditions (Provisioned, Ready, TeardownComplete). */
+            conditions?: Record<string, never>[];
+            /** Format: date-time */
+            provisionedAt?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+        };
+        DeployRequest: {
+            /** @description Project name; Core maps to the project namespace. */
+            project: string;
+            /** @description Release name (AgentRelease metadata.name); §5.3 omits it. */
+            name: string;
+            /** @description Exactly one of digest | version | channel — Core resolves any channel to a digest at write time via Registry /v1/resolve; unresolvable → 422 unpinned. A client-supplied digest is still resolved through Registry (repository + verification metadata) and validated. For type=mcp this rule does not apply — the `mcp` source block is the pin (required for type=mcp, C-3). */
             artifact: {
                 /** @enum {string} */
                 type: "agent" | "mcp" | "skill" | "prompt";
@@ -1425,11 +1788,11 @@ export interface components {
                 repository?: string;
             };
             target?: {
-                /** @description T2 routes to Fleet placement; T1 absent-or-management-cluster else 422 (S-op-2.6). */
+                /** @description T2 routes to Fleet placement; T1 absent-or-management-cluster else 422. */
                 cluster?: string;
                 replicas?: number;
             };
-            /** @description Optional; Core defaults adapter=kagent, serviceAccountName=default. Deviation D2 — §5.3 lacks it; the frozen CR requires these at write. */
+            /** @description Optional; Core defaults adapter=kagent, serviceAccountName=default. §5.3 lacks it; the frozen CR requires these at write. */
             runtime?: {
                 /** @enum {string} */
                 adapter?: "kagent" | "custom-agent";
@@ -1466,7 +1829,7 @@ export interface components {
                     args?: string[];
                     /** @default 8080 */
                     port: number;
-                    /** @description ConfigMapKeyRef — plain-data args only (D10). */
+                    /** @description ConfigMapKeyRef — plain-data args only. */
                     args_from?: Record<string, never>;
                 };
                 remote?: {
@@ -1485,7 +1848,7 @@ export interface components {
                 name: string;
                 description?: string;
             }[];
-            /** @description Auth headers; secrets ONLY via secretKeyRef (D10). */
+            /** @description Auth headers; secrets ONLY via secretKeyRef. */
             headersFrom?: {
                 name: string;
                 secretKeyRef: {
@@ -1577,7 +1940,7 @@ export interface components {
         };
         AgentDefinitionCreate: {
             name: string;
-            /** @description Project the definition's CR namespace comes from (deviation D11 — §5.2 has workspace-level definition endpoints but the frozen CRDs are project-namespaced). Optional when the workspace has exactly one project; 422 project-required when ambiguous. */
+            /** @description Project the definition's CR namespace comes from (§5.2 has workspace-level definition endpoints but the frozen CRDs are project-namespaced). Optional when the workspace has exactly one project; 422 project-required when ambiguous. */
             project?: string;
             spec: components["schemas"]["AgentDefinitionSpec"];
         };
@@ -1597,7 +1960,7 @@ export interface components {
                 };
             };
             modelProfile: {
-                /** @description Open string (D-op-05). */
+                /** @description Open string. */
                 provider: string;
                 model: string;
                 apiKeySecretRef?: {
@@ -1684,6 +2047,82 @@ export interface components {
             /** Format: date-time */
             lastAnchoredAt?: string | null;
         };
+        ClusterCreate: {
+            /** @description Cluster name (citext-unique); the Agent's cluster.name default. */
+            name: string;
+            /** @description Free-form labels stored with the registry row. */
+            labels?: {
+                [key: string]: unknown;
+            };
+        };
+        Cluster: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            status: "registered" | "connected" | "unreachable" | "retired";
+            labels: {
+                [key: string]: unknown;
+            };
+            /** @description One-time wfp_abt_ token; returned only on registration. */
+            bootstrapToken?: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ClusterSummary: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            status: "registered" | "connected" | "unreachable" | "retired";
+            /**
+             * Format: date-time
+             * @description Last agent sighting; null until first contact.
+             */
+            lastSeen: string | null;
+        };
+        ClusterDetail: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            status: "registered" | "connected" | "unreachable" | "retired";
+            labels: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: date-time
+             * @description Last agent sighting; null until first contact.
+             */
+            lastSeen: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ClusterBootstrapToken: {
+            /** @description One-time wfp_abt_ token; returned only once */
+            bootstrapToken: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        IdentityMapping: {
+            /** @description Kubernetes principal (e.g. a user or service-account name). */
+            k8sPrincipal: string;
+            /**
+             * Format: uuid
+             * @description Mapped Core user id.
+             */
+            principalId: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        IdentityMappingCreate: {
+            k8sPrincipal: string;
+            /**
+             * Format: uuid
+             * @description Must be an active iam.users row (not a service account).
+             */
+            principalId: string;
+        };
     };
     responses: {
         /** @description RFC 9457 problem+json (see info.description for slugs). */
@@ -1711,7 +2150,7 @@ export interface components {
     };
     requestBodies: never;
     headers: {
-        /** @description Echoed or generated request id (D2). */
+        /** @description Echoed or generated request id. */
         RequestId: string;
     };
     pathItems: never;
@@ -2213,7 +2652,11 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    displayName?: string;
+                    /**
+                     * @description Zero-migration status patch (projects.status is free text); displayName is spec-deferred.
+                     * @enum {string}
+                     */
+                    status: "active" | "suspended";
                 };
             };
         };
@@ -2795,6 +3238,8 @@ export interface operations {
             };
             header?: {
                 "X-Request-Id"?: components["parameters"]["RequestId"];
+                /** @description Replays the original result for 24 h on retry (scoped to principal, method, path). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
                 groupId: string;
@@ -3046,7 +3491,7 @@ export interface operations {
     searchArtifacts: {
         parameters: {
             query?: {
-                /** @description Workspace name scoping the forwarded D-core-20 context (D13); defaults to the principal's single workspace when exactly one exists, else 422 workspace-required. */
+                /** @description Workspace name scoping the forwarded role context; defaults to the principal's single workspace when exactly one exists, else 422 workspace-required. */
                 workspace?: string;
                 q?: string;
                 type?: "agent" | "mcp" | "skill" | "prompt";
@@ -3080,7 +3525,7 @@ export interface operations {
     resolveArtifact: {
         parameters: {
             query: {
-                /** @description Workspace name scoping the forwarded D-core-20 context (D13). */
+                /** @description Workspace name scoping the forwarded role context. */
                 workspace?: string;
                 type: "agent" | "mcp" | "skill" | "prompt";
                 name: string;
@@ -3112,7 +3557,7 @@ export interface operations {
     pullCredentials: {
         parameters: {
             query?: {
-                /** @description Workspace name scoping the forwarded D-core-20 context (D13); defaults to the principal's single workspace when exactly one exists, else 422 workspace-required. */
+                /** @description Workspace name scoping the forwarded role context; defaults to the principal's single workspace when exactly one exists, else 422 workspace-required. */
                 workspace?: string;
             };
             header?: {
@@ -3680,7 +4125,7 @@ export interface operations {
     listApprovals: {
         parameters: {
             query?: {
-                /** @description Workspace name scoping the forwarded D-core-20 context (D13); defaults to the principal's single workspace when exactly one exists, else 422 workspace-required. */
+                /** @description Workspace name scoping the forwarded role context; defaults to the principal's single workspace when exactly one exists, else 422 workspace-required. */
                 workspace?: string;
                 status?: string;
                 subject_kind?: string;
@@ -3764,6 +4209,335 @@ export interface operations {
                 };
                 content?: never;
             };
+            default: components["responses"]["Problem"];
+        };
+    };
+    provisionSandbox: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the original result for 24 h on retry (scoped to principal, method, path). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sandbox: components["schemas"]["SandboxRunInput"];
+                    /** @description The run-scoped gateway lease; stored only in the lease Secret. */
+                    leaseToken: string;
+                };
+            };
+        };
+        responses: {
+            /** @description CR written; the Operator reconciles toward Ready. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        name: string;
+                        /** @description The wp-sbx-* namespace the Operator creates. */
+                        namespace: string;
+                    };
+                };
+            };
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSandbox: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sandbox's provisioning state. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sandbox"];
+                };
+            };
+            /** @description No such CR (retryable while provisioning). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    teardownSandbox: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the original result for 24 h on retry (scoped to principal, method, path). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Teardown requested (or already complete). */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        name: string;
+                    };
+                };
+            };
+            403: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    listClusters: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The non-revoked clusters, name-ordered. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterSummary"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    registerCluster: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+                /** @description Replays the original result for 24 h on retry (scoped to principal, method, path). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClusterCreate"];
+            };
+        };
+        responses: {
+            /** @description Cluster registered; the bootstrap token is shown once. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Cluster"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getCluster: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster registry row. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterDetail"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteCluster: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cluster retired (or already retired). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    rotateClusterToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+                /** @description Replays the original result for 24 h on retry (scoped to principal, method, path). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Replacement token staged; shown once. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterBootstrapToken"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    listIdentityMappings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster's mappings. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityMapping"][];
+                };
+            };
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    upsertIdentityMapping: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+                /** @description Replays the original result for 24 h on retry (scoped to principal, method, path). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityMappingCreate"];
+            };
+        };
+        responses: {
+            /** @description Mapping created or overwritten. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityMapping"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteIdentityMapping: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+                /** @description Replays the original result for 24 h on retry (scoped to principal, method, path). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                name: string;
+                /**
+                 * @description The Kubernetes principal, URL-encoded (e.g.
+                 *     `system%3Aserviceaccount%3Adefault%3Asa`).
+                 */
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Mapping removed (or already absent). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

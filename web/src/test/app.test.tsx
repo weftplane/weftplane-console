@@ -151,7 +151,7 @@ describe("login copy and bootstrap provisioning", () => {
   const PINNED_PROVISIONED = {
     workspace: { name: "default", id: "w-default", status: "created" as const },
     project: { name: "default", id: "p-default", status: "created" as const },
-    binding: { role: "admin", scope: "workspace", status: "created" as const },
+    binding: { role: "admin" as const, scope: "workspace" as const, status: "created" as const },
     report: ["workspace default created", "project default created", "workspace admin binding created"],
   };
 

@@ -7,13 +7,13 @@ export interface Principal {
 
 export interface ProvisionedResource {
   name: string;
-  id?: string;
+  id: string;
   status: "created" | "existing";
 }
 
 export interface ProvisionedBinding {
-  role: string;
-  scope: string;
+  role: "admin";
+  scope: "workspace";
   status: "created" | "existing";
 }
 
@@ -21,10 +21,10 @@ export interface ProvisionedBinding {
 // forwards the raw object verbatim; extra fields from a newer Core are not
 // interpreted here.
 export interface BootstrapProvisioned {
-  workspace?: ProvisionedResource;
-  project?: ProvisionedResource;
-  binding?: ProvisionedBinding;
-  report?: string[];
+  workspace: ProvisionedResource;
+  project: ProvisionedResource;
+  binding: ProvisionedBinding;
+  report: string[];
 }
 
 export interface SessionCreated {

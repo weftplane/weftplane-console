@@ -27,23 +27,23 @@ export interface RoleBinding {
 
 export interface ProvisionedResource {
   name: string;
-  id?: string;
+  id: string;
   status: "created" | "existing";
 }
 
 export interface ProvisionedBinding {
-  role: string;
-  scope: string;
+  role: "admin";
+  scope: "workspace";
   status: "created" | "existing";
 }
 
 // Core >= 1.0.6 returns this only on bootstrap session creation. The BFF
 // forwards the raw object; extra fields from a newer Core are ignored here.
 export interface BootstrapProvisioned {
-  workspace?: ProvisionedResource;
-  project?: ProvisionedResource;
-  binding?: ProvisionedBinding;
-  report?: string[];
+  workspace: ProvisionedResource;
+  project: ProvisionedResource;
+  binding: ProvisionedBinding;
+  report: string[];
 }
 
 export interface Whoami {
