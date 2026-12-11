@@ -40,6 +40,13 @@ jobs:
       - uses: azure/setup-helm@v4
       - run: helm lint charts/weftplane-console
       - run: helm template charts/weftplane-console >/dev/null
+      - name: render with in-cluster IdP egress
+        run: |
+          helm template charts/weftplane-console --set idp.authorizeUrl=https://idp.example/auth --set idp.tokenUrl=http://dex.weftplane-system.svc:5556/dex/token --set idp.clientId=weftplane-console --set networkPolicy.idpNamespace=weftplane-system --set networkPolicy.idpPort=5556 > /tmp/console-render.yaml
+          grep -q 'kubernetes.io/metadata.name: "weftplane-system"' /tmp/console-render.yaml
+          grep -q 'port: 5556' /tmp/console-render.yaml
+      - name: partial idp config fails to render
+        run: helm template charts/weftplane-console --set idp.authorizeUrl=https://idp.example/auth 2>&1 | grep -q "all three must be set together"
 
   osv-scan:
     runs-on: ubuntu-latest
