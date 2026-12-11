@@ -31,7 +31,8 @@ export function PickupNotice({
     );
   }
 
-  const report = provisioned.report ?? [];
+  // Raw JSON from Core: guard against a truthy non-array before mapping.
+  const report = Array.isArray(provisioned.report) ? provisioned.report : [];
 
   return (
     <div role="status" className="banner banner-success" aria-label="Bootstrap result">

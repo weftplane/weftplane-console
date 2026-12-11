@@ -26,7 +26,7 @@ function testConfig(overrides: Partial<Config> = {}): Config {
   };
 }
 
-function sessionCreated(accessToken: string, refreshToken: string): unknown {
+function sessionCreated(accessToken: string, refreshToken: string): Record<string, unknown> {
   return {
     accessToken,
     refreshToken,

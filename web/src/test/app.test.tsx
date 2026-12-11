@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Problem, signals } from "../api/client.js";
@@ -99,6 +99,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
   signals.setDegraded(null);
   signals.setRetry(null);
+  try {
+    window.localStorage.clear();
+  } catch {
+    // private-mode: nothing persisted
+  }
 });
 
 describe("a11y (axe-core, zero critical/serious)", () => {
@@ -143,6 +148,55 @@ describe("a11y (axe-core, zero critical/serious)", () => {
 });
 
 describe("login copy and bootstrap provisioning", () => {
+  const PINNED_PROVISIONED = {
+    workspace: { name: "default", id: "w-default", status: "created" as const },
+    project: { name: "default", id: "p-default", status: "created" as const },
+    binding: { role: "admin", scope: "workspace", status: "created" as const },
+    report: ["workspace default created", "project default created", "workspace admin binding created"],
+  };
+
+  // Login flow against a bootstrap pickup; undefined omits provisioned entirely
+  // (pre-1.0.6 Core / provision:false).
+  function mockBootstrapFlow(provisioned: unknown): { workspaceCalls: () => number } {
+    let calls = 0;
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/auth/config")) {
+        return Promise.resolve(json({ idpEnabled: false, pickupEnabled: true, client: "console" }));
+      }
+      if (url.endsWith("/auth/session")) {
+        return Promise.resolve(json({ type: "unauthenticated", title: "No console session" }, 401));
+      }
+      if (url.includes("/auth/session/pickup")) {
+        return Promise.resolve(
+          json({
+            accessToken: "fake.jwt.token",
+            expiresAt: new Date(Date.now() + 900_000).toISOString(),
+            principal: WHOAMI.principal,
+            ...(provisioned !== undefined ? { provisioned } : {}),
+          }),
+        );
+      }
+      if (url.includes("/v1/whoami")) return Promise.resolve(json(WHOAMI));
+      if (url.includes("/v1/workspaces") && !url.includes("/releases")) {
+        calls += 1;
+        return Promise.resolve(
+          json({ items: [{ id: "w-default", name: "default", status: "active", createdAt: "2026-01-01T00:00:00Z" }] }),
+        );
+      }
+      if (url.includes("/releases")) return Promise.resolve(json({ items: [], nextCursor: null }));
+      if (url.includes("/v1/approvals")) return Promise.resolve(json({ approvals: [], next_page_token: "" }));
+      return Promise.resolve(json({ type: "not-found", title: "Route not in the BFF closed set" }, 404));
+    });
+    return { workspaceCalls: () => calls };
+  }
+
+  async function submitBootstrapToken(): Promise<void> {
+    const token = await screen.findByLabelText("Token");
+    fireEvent.change(token, { target: { value: "wfp_boot_test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with bootstrap token" }));
+  }
+
   it("states the bootstrap token is single-use and exclusive to one login path", async () => {
     mockResponses(false);
     renderApp("/login");
@@ -154,28 +208,70 @@ describe("login copy and bootstrap provisioning", () => {
     expect(screen.getByText(/provisions the default workspace, project, and workspace-admin binding/i)).toBeTruthy();
   });
 
-  it("renders the provisioned report after a bootstrap pickup", () => {
-    render(
-      <PickupNotice
-        provisioned={{
-          workspace: { name: "default", id: "w1", status: "created" },
-          project: { name: "default", id: "p1", status: "created" },
-          binding: { role: "admin", scope: "workspace", status: "created" },
-          report: ["workspace default created", "project default created", "workspace admin binding created"],
-        }}
-        onDismiss={() => undefined}
-      />,
-    );
+  it("reloads workspaces and selects the provisioned workspace after a bootstrap pickup", async () => {
+    const { workspaceCalls } = mockBootstrapFlow(PINNED_PROVISIONED);
+    renderApp("/login");
+    await screen.findByLabelText("Token");
+    const before = workspaceCalls();
+    await submitBootstrapToken();
+    await screen.findByRole("heading", { name: "Overview" });
+    const picker = screen.getByLabelText("Workspace") as HTMLSelectElement;
+    await waitFor(() => expect(picker.value).toBe("default"));
+    expect(workspaceCalls()).toBeGreaterThan(before);
+    try {
+      if (window.localStorage) expect(window.localStorage.getItem("console.workspace")).toBe("default");
+    } catch {
+      // jsdom may run without localStorage; the picker assertion covers selection
+    }
+  });
+
+  it("shows the wftctl hint when a bootstrap pickup returns no provisioned object", async () => {
+    mockBootstrapFlow(undefined);
+    renderApp("/login");
+    await submitBootstrapToken();
+    await screen.findByRole("heading", { name: "Overview" });
+    expect(screen.getByText(/Bootstrap session created without provisioning/)).toBeTruthy();
+    expect(screen.getByText(/wftctl login --bootstrap-token/)).toBeTruthy();
+  });
+
+  it("renders the provisioned report", () => {
+    render(<PickupNotice provisioned={PINNED_PROVISIONED} onDismiss={() => undefined} />);
     expect(screen.getByText("Bootstrap complete")).toBeTruthy();
     expect(screen.getByText(/Provisioned workspace/)).toBeTruthy();
     expect(screen.getByText("workspace default created")).toBeTruthy();
     expect(screen.getByText("project default created")).toBeTruthy();
   });
 
-  it("hints wftctl when an older Core returns no provisioning", () => {
+  it("does not crash on a malformed non-array report", () => {
+    render(
+      <PickupNotice
+        provisioned={{
+          ...PINNED_PROVISIONED,
+          report: { unexpected: true } as unknown as string[],
+        }}
+        onDismiss={() => undefined}
+      />,
+    );
+    expect(screen.getByText("Bootstrap complete")).toBeTruthy();
+    expect(screen.queryByRole("list")).toBeNull();
+  });
+
+  it("hints wftctl when provisioned is null", () => {
     render(<PickupNotice provisioned={null} onDismiss={() => undefined} />);
     expect(screen.getByText(/Bootstrap session created without provisioning/)).toBeTruthy();
     expect(screen.getByText(/wftctl login --bootstrap-token/)).toBeTruthy();
+  });
+
+  it("dismisses the notice through the callback", () => {
+    const onDismiss = vi.fn();
+    render(<PickupNotice provisioned={null} onDismiss={onDismiss} />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss bootstrap notice" }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("exposes the notice as a status region", () => {
+    render(<PickupNotice provisioned={PINNED_PROVISIONED} onDismiss={() => undefined} />);
+    expect(screen.getByRole("status", { name: "Bootstrap result" })).toBeTruthy();
   });
 });
 

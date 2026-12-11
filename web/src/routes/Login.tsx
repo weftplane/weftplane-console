@@ -64,8 +64,9 @@ export function LoginPage() {
             The bootstrap token is <strong>single-use</strong>: it burns on the
             first successful sign-in. Use <strong>either</strong> this form{" "}
             <strong>or</strong> <code>wftctl login --bootstrap-token</code> —{" "}
-            <strong>not both</strong>. Signing in here provisions the default
-            workspace, project, and workspace-admin binding.
+            <strong>not both</strong>. Signing in with a bootstrap token
+            provisions the default workspace, project, and workspace-admin
+            binding.
           </p>
           <label htmlFor="pickup-token">Token</label>
           <textarea

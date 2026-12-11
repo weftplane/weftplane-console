@@ -1,4 +1,4 @@
-import { createContext, useContext, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, Problem } from "../api/client.js";
 import { useSession } from "./session.js";
 import type { Workspace } from "../api/types.js";
@@ -28,16 +28,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   });
   const [error, setError] = useState<Problem | null>(null);
   const [loading, setLoading] = useState(true);
+  // Increments per load (and on sign-out) so a stale response cannot overwrite
+  // a newer list or repopulate workspaces after logout/user switch.
+  const generation = useRef(0);
 
   const load = useCallback(async (): Promise<void> => {
+    const gen = ++generation.current;
     try {
       const doc = await api<{ items: Workspace[] }>("/v1/workspaces");
+      if (gen !== generation.current) return;
       setWorkspaces(doc.items ?? []);
       setError(null);
     } catch (err) {
-      setError(err as Problem);
+      if (gen === generation.current) setError(err as Problem);
     } finally {
-      setLoading(false);
+      if (gen === generation.current) setLoading(false);
     }
   }, []);
 
@@ -52,6 +57,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (status !== "authed") return;
     void load();
   }, [status, load]);
+
+  useEffect(() => {
+    if (status !== "anon") return;
+    generation.current += 1;
+    setWorkspaces([]);
+    setError(null);
+    setLoading(false);
+  }, [status]);
 
   const selected = useMemo(
     () => workspaces.find((w) => w.name === selectedName) ?? workspaces[0] ?? null,
