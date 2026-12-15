@@ -1,5 +1,28 @@
 # weftplane-console — changelog
 
+## v1.0.8 (2026-12-16)
+
+Approvals inbox renders Gate's wire form, and the decision POST reaches Core.
+
+### Fixed
+
+- **Empty approvals page.** Core proxies Gate's `ListApprovalsResponse`
+  verbatim (protojson), so rows carry the Gate approval record
+  (`subjectName`, `changeDigest`, `snapshottedObject`, …) rather than the
+  Console's Release-shaped `Approval`. The inbox rendered release fields
+  that the wire form does not have, so every row came out blank. The
+  client now normalizes the Gate shape (artifact pins from the snapshot's
+  annotations/spec, project derived from the `wp-*` namespace) and passes
+  release-shaped rows through unchanged.
+- **Decision POST refused by the BFF.** `POST
+  /v1/approvals/<id>/decision` was outside the closed route set, so the
+  SPA's approve/deny request 404'd. The dev-proxy route now admits exactly
+  that path as a write, forwarding the JSON body and the
+  `content-type`/`idempotency-key` headers with the caller's token.
+- Regression tests: server route test for the decision POST (method,
+  path, auth, body, idempotency key) and a web render test for the Gate
+  protojson row shape.
+
 ## v1.0.7 (2026-12-12)
 
 Chart-only release; the image is unchanged.
