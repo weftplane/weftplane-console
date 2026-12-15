@@ -358,7 +358,10 @@ export function createApp(cfg: Config, deps: Deps): Server {
         return handleLens(cfg.lens, { core: deps.core, getSession: sessionFromRequest, lensFetch: deps.lensFetch } satisfies LensDeps, req, res, url);
       }
       default: {
-        if (cfg.devProxy && pathname.startsWith("/v1/") && (req.method === "GET" || req.method === "HEAD")) {
+        // Reads pass through to Core; the approval decision is the one write
+        // the SPA performs, so it is in the closed set as a POST.
+        const decide = req.method === "POST" && /^\/v1\/approvals\/[^/]+\/decision$/.test(pathname);
+        if (cfg.devProxy && pathname.startsWith("/v1/") && (req.method === "GET" || req.method === "HEAD" || decide)) {
           // SPA holds the access token in memory and sends it as
           // Authorization; the srt cookie never reaches /v1/* (Path=/auth).
           const clientAuth = typeof req.headers.authorization === "string" ? req.headers.authorization : null;
@@ -369,16 +372,25 @@ export function createApp(cfg: Config, deps: Deps): Server {
           }
           const suffix = req.url?.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
           const target = `${pathname}${suffix}`;
+          const extra: Record<string, string> = {};
+          let body: string | undefined;
+          if (decide) {
+            body = (await readBody(req)).toString("utf8");
+            if (typeof req.headers["content-type"] === "string") extra["content-type"] = req.headers["content-type"];
+            if (typeof req.headers["idempotency-key"] === "string") extra["idempotency-key"] = req.headers["idempotency-key"];
+          }
           let out = await corePassthrough(deps.core, target, {
             method: req.method,
-            headers: clientAuth ? { authorization: clientAuth } : { authorization: `Bearer ${access}` },
+            headers: { ...(clientAuth ? { authorization: clientAuth } : { authorization: `Bearer ${access}` }), ...extra },
+            body,
           });
           if (out.status === 401) {
             access = clientAuth ? null : await sessionFromRequest(req, res).catch(() => null);
             if (access) {
               out = await corePassthrough(deps.core, target, {
                 method: req.method,
-                headers: { authorization: `Bearer ${access}` },
+                headers: { authorization: `Bearer ${access}`, ...extra },
+                body,
               });
             }
           }
