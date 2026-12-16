@@ -295,6 +295,30 @@ describe("BFF closed route set", () => {
     expect(new Headers(init?.headers).get("cookie")).toBeNull();
   });
 
+  it("dev proxy forwards the approval decision POST with its body and headers", async () => {
+    core.mock.calls.length = 0;
+    const access = jwt(900);
+    const approvalId = "01a27aad-09db-7aab-9146-b8d5dbb4f511";
+    const body = { decision: "approve", note: "ok" };
+    core.mockResolvedValue(
+      new Response(JSON.stringify({ id: approvalId, status: "approved" }), { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    const res = await fetch(`${base}/v1/approvals/${approvalId}/decision`, {
+      method: "POST",
+      headers: { ...H, authorization: `Bearer ${access}`, "content-type": "application/json", "idempotency-key": "idem-1" },
+      body: JSON.stringify(body),
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { status: string }).status).toBe("approved");
+    const [path, init] = core.mock.calls[0] as [string, RequestInit];
+    expect(path).toBe(`/v1/approvals/${approvalId}/decision`);
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${access}`);
+    expect(new Headers(init?.headers).get("content-type")).toBe("application/json");
+    expect(new Headers(init?.headers).get("idempotency-key")).toBe("idem-1");
+    expect(String(init?.body)).toBe(JSON.stringify(body));
+  });
+
   it("asserts the CSP header verbatim on every response", async () => {
     const res = await fetch(`${base}/auth/config`);
     const csp = res.headers.get("content-security-policy") ?? "";
