@@ -1,5 +1,6 @@
-Vendored copy of weftplane-core's `api/openapi.yaml` (last synced from Core
-1.0.6; spec info version `0.3.0-a2`).
+Vendored snapshot of weftplane-core's `api/openapi.yaml` (spec info version
+`0.3.0-a2`). It is not automatically synced and is not guaranteed to match
+current Core main.
 
 `pnpm --filter @weftplane/console-web generate:client` regenerates
 `web/src/api/schema.d.ts` from this file with `openapi-typescript`; CI reruns
