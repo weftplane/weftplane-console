@@ -5,18 +5,25 @@ import { Problem } from "../api/client.js";
 import {
   getTrace,
   queryCostRollup,
+  queryDeployEvents,
+  queryReconciliation,
   queryTokenUsage,
   queryTraces,
   type CostGroup,
+  type DeployEvent,
   type GroupBy,
   type LensSpan,
+  type ReconciliationRow,
   type UsageGroup,
 } from "../api/lens.js";
+import type { Release } from "../api/types.js";
 import { BarSeries } from "../components/viz/BarSeries.js";
 import { ChartFrame } from "../components/viz/ChartFrame.js";
 import { DataTable, type Column } from "../components/DataTable.js";
 import { DigestChip } from "../components/DigestChip.js";
 import { ProblemBanner } from "../components/ProblemBanner.js";
+import { TelemetryBanner } from "../components/TelemetryBanner.js";
+import { useReleases } from "./Deployments.js";
 import { useWorkspaces } from "../state/workspace.jsx";
 
 const RANGE_MS: Record<string, number> = { "1h": 3_600_000, "24h": 86_400_000, "7d": 7 * 86_400_000 };
@@ -74,6 +81,14 @@ function LensShell(props: { title: string; children: ReactNode; problem?: Proble
   return (
     <section aria-labelledby="lens-title" className="page">
       <h1 id="lens-title">{props.title}</h1>
+      <TelemetryBanner />
+      <nav aria-label="Lens views" className="subnav">
+        <Link to="/lens/traces">Traces</Link>
+        <Link to="/lens/usage">Usage</Link>
+        <Link to="/lens/cost">Cost</Link>
+        <Link to="/lens/reconciliation">Reconciliation</Link>
+        <Link to="/lens/deploy-events">Deploy events</Link>
+      </nav>
       {props.problem ? <ProblemBanner problem={props.problem} /> : null}
       {props.loading ? <p className="muted">Loading…</p> : props.children}
     </section>
@@ -304,6 +319,258 @@ export function LensCostPage() {
         <BarSeries data={chartData} format={(v) => fmtMicros(String(v), currency)} />
       </ChartFrame>
       <p className="muted">Unpriced rows are excluded, not zeroed (cost is never invented).</p>
+    </LensShell>
+  );
+}
+
+function fmtIntString(v: string): string {
+  if (!v) return "—";
+  try {
+    return BigInt(v).toLocaleString("en-US");
+  } catch {
+    return v;
+  }
+}
+
+export function LensReconciliationPage() {
+  const { selected } = useWorkspaces();
+  const [form, setForm] = useState({ releaseDigest: "", start: "", end: "" });
+  const [submitted, setSubmitted] = useState<{ releaseDigest: string; start: string; end: string; at: number } | null>(null);
+  const [rows, setRows] = useState<ReconciliationRow[]>([]);
+  const [nextToken, setNextToken] = useState<string | undefined>(undefined);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [loading, setLoading] = useState(false);
+  const wsName = selected?.name;
+  const key = submitted ? `${wsName ?? ""}|${submitted.releaseDigest}|${submitted.start}|${submitted.end}|${submitted.at}` : "";
+
+  useEffect(() => {
+    if (!wsName || !submitted) return;
+    const controller = new AbortController();
+    setLoading(true);
+    queryReconciliation(
+      wsName,
+      {
+        releaseDigest: submitted.releaseDigest,
+        start: submitted.start || undefined,
+        end: submitted.end || undefined,
+        pageSize: 100,
+      },
+      controller.signal,
+    )
+      .then((page) => {
+        setRows(page.rows);
+        setNextToken(page.nextPageToken || undefined);
+        setProblem(null);
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setRows([]);
+        setNextToken(undefined);
+        setProblem(err instanceof Problem ? err : new Problem(0, "reconciliation", String(err)));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  const loadMore = async (): Promise<void> => {
+    if (!wsName || !submitted || !nextToken || loading) return;
+    setLoading(true);
+    try {
+      const page = await queryReconciliation(wsName, {
+        releaseDigest: submitted.releaseDigest,
+        start: submitted.start || undefined,
+        end: submitted.end || undefined,
+        pageSize: 100,
+        pageToken: nextToken,
+      });
+      setRows((prev) => [...prev, ...page.rows]);
+      setNextToken(page.nextPageToken || undefined);
+    } catch (err) {
+      setProblem(err instanceof Problem ? err : new Problem(0, "reconciliation", String(err)));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const columns: Array<Column<ReconciliationRow>> = [
+    {
+      key: "digest",
+      header: "RELEASE DIGEST",
+      cell: (r) => (r.releaseDigest ? <DigestChip digest={r.releaseDigest} /> : "—"),
+    },
+    { key: "provIn", header: "PROVIDER TOKENS IN", cell: (r) => fmtIntString(r.providerReportedTokensIn) },
+    { key: "provOut", header: "PROVIDER TOKENS OUT", cell: (r) => fmtIntString(r.providerReportedTokensOut) },
+    { key: "estIn", header: "ESTIMATED TOKENS IN", cell: (r) => fmtIntString(r.estimatedTokensIn) },
+    { key: "estOut", header: "ESTIMATED TOKENS OUT", cell: (r) => fmtIntString(r.estimatedTokensOut) },
+    { key: "provCalls", header: "PROVIDER CALLS", cell: (r) => fmtIntString(r.providerReportedCalls) },
+    { key: "estCalls", header: "ESTIMATED CALLS", cell: (r) => fmtIntString(r.estimatedCalls) },
+  ];
+
+  return (
+    <LensShell title="Metering reconciliation" problem={problem} loading={false}>
+      <p className="muted">
+        Admin-only view of Lens&apos;s 5% metering estimate against provider-reported usage. Estimates are directional
+        and are not billing truth. Provider-reported values come from telemetry ingest; the BFF enforces the admin
+        role and surfaces a 403 verbatim.
+      </p>
+      <form
+        className="filter-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!form.releaseDigest.trim()) return;
+          setSubmitted({ ...form, releaseDigest: form.releaseDigest.trim(), at: Date.now() });
+        }}
+      >
+        <label>
+          Release digest{" "}
+          <input
+            value={form.releaseDigest}
+            onChange={(e) => setForm({ ...form, releaseDigest: e.target.value })}
+            placeholder="sha256:…"
+            required
+          />
+        </label>
+        <label>
+          Start{" "}
+          <input
+            type="datetime-local"
+            value={form.start}
+            onChange={(e) => setForm({ ...form, start: e.target.value })}
+          />
+        </label>
+        <label>
+          End{" "}
+          <input
+            type="datetime-local"
+            value={form.end}
+            onChange={(e) => setForm({ ...form, end: e.target.value })}
+          />
+        </label>
+        <button type="submit" disabled={loading || !form.releaseDigest.trim()}>
+          Run reconciliation
+        </button>
+      </form>
+      {loading ? <p aria-live="polite">Loading reconciliation…</p> : null}
+      <DataTable
+        caption="Metering reconciliation rows"
+        columns={columns}
+        rows={rows}
+        empty={
+          submitted
+            ? "No reconciliation rows for this release digest and range."
+            : "Enter a release digest to query reconciliation."
+        }
+      />
+      {nextToken ? (
+        <p>
+          <button type="button" onClick={() => void loadMore()} disabled={loading}>
+            Show more
+          </button>
+        </p>
+      ) : null}
+    </LensShell>
+  );
+}
+
+export function LensDeployEventsPage() {
+  const { rows: releases, problem: releasesProblem, loading: releasesLoading, wsName } = useReleases();
+  const [selectedKey, setSelectedKey] = useState("");
+  const [events, setEvents] = useState<DeployEvent[]>([]);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (releases.length === 0) {
+      setSelectedKey("");
+      return;
+    }
+    const exists = releases.some((r) => `${r.namespace}/${r.name}` === selectedKey);
+    if (!exists) setSelectedKey(`${releases[0].namespace}/${releases[0].name}`);
+  }, [releases, selectedKey]);
+
+  const release: Release | undefined = releases.find((r) => `${r.namespace}/${r.name}` === selectedKey);
+
+  useEffect(() => {
+    if (!wsName || !release) {
+      setEvents([]);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    queryDeployEvents(
+      wsName,
+      { releaseNamespace: release.namespace, releaseName: release.name },
+      controller.signal,
+    )
+      .then((page) => {
+        if (controller.signal.aborted) return;
+        setEvents(page.events);
+        setProblem(null);
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setEvents([]);
+        setProblem(err instanceof Problem ? err : new Problem(0, "deploy-events", String(err)));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [wsName, release?.namespace, release?.name, selectedKey]);
+
+  const columns: Array<Column<DeployEvent>> = [
+    {
+      key: "type",
+      header: "TYPE",
+      cell: (e) => <code>{e.type || "—"}</code>,
+    },
+    { key: "release", header: "RELEASE", cell: (e) => `${e.releaseNamespace}/${e.releaseName}` },
+    { key: "cluster", header: "CLUSTER", cell: (e) => e.cluster || "—" },
+    { key: "when", header: "EVENT TIME", cell: (e) => e.eventTime || "—" },
+    {
+      key: "data",
+      header: "DATA",
+      cell: (e) => <code>{e.data ? JSON.stringify(e.data) : "{}"}</code>,
+    },
+  ];
+
+  return (
+    <LensShell title="Deploy events" problem={problem ?? releasesProblem} loading={false}>
+      <p className="muted">
+        Source: Lens <code>QueryDeployEvents</code> via <code>GET /v1/lens/deploy-events</code> — operational telemetry
+        only, not the Gate decision or audit chain.
+      </p>
+      {releasesLoading ? <p aria-live="polite">Loading releases…</p> : null}
+      {releases.length > 0 ? (
+        <label>
+          Release{" "}
+          <select value={selectedKey} onChange={(e) => setSelectedKey(e.target.value)}>
+            {releases.map((r) => {
+              const key = `${r.namespace}/${r.name}`;
+              return (
+                <option key={r.id} value={key}>
+                  {key}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+      ) : !releasesLoading && !releasesProblem ? (
+        <p className="muted">No releases in this workspace.</p>
+      ) : null}
+      {loading ? <p aria-live="polite">Loading deploy events…</p> : null}
+      <DataTable
+        caption={selectedKey ? `Deploy events for ${selectedKey}` : "Deploy events"}
+        columns={columns}
+        rows={events}
+        empty={release ? "No deploy events returned by Lens." : "Select a release to view deploy events."}
+      />
+      <p className="muted">
+        Deploy events are diagnostic release telemetry, not the Gate decision or audit chain (A2).
+      </p>
     </LensShell>
   );
 }

@@ -19,10 +19,93 @@ export interface RoleBinding {
   id: string;
   scope: "platform" | "workspace" | "project" | "resource";
   workspace?: string;
+  workspaceId?: string;
   project?: string;
+  resource?: string;
   role: RoleRef;
   subject: { type: string; id: string };
   createdAt: string;
+}
+
+export interface Project {
+  id: string;
+  workspaceId: string;
+  name: string;
+  namespace: string;
+  status: "active" | "suspended";
+  createdAt: string;
+}
+
+export interface User {
+  id: string;
+  issuer: string;
+  subject: string;
+  email?: string;
+  displayName?: string;
+  status: "active" | "disabled";
+  lastLoginAt?: string;
+  createdAt: string;
+}
+
+export interface GroupMember {
+  userId?: string;
+  id?: string;
+  email?: string;
+  displayName?: string;
+}
+
+export interface Group {
+  id: string;
+  source: "oidc" | "local";
+  externalId?: string;
+  name: string;
+  members?: Array<GroupMember | string>;
+  createdAt: string;
+}
+
+export interface CustomRoleRule {
+  action: string;
+  effect: "allow" | "deny";
+}
+
+export interface CustomRole {
+  id: string;
+  name: string;
+  rules: CustomRoleRule[];
+  version: number;
+  createdAt: string;
+}
+
+export interface ServiceAccount {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description?: string;
+  status: "active" | "disabled";
+  lastUsedAt?: string;
+  createdAt: string;
+}
+
+export interface ApiToken {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  expiresAt: string;
+  createdAt?: string;
+  lastUsedAt?: string;
+}
+
+export interface ApiTokenCreated extends ApiToken {
+  token: string;
+}
+
+export interface AuthSession {
+  id: string;
+  client: "cli" | "console";
+  deviceLabel?: string;
+  createdAt: string;
+  lastRefreshedAt?: string;
+  expiresAt: string;
 }
 
 export interface ProvisionedResource {
@@ -58,7 +141,10 @@ export interface Workspace {
   name: string;
   displayName?: string;
   status: "active" | "suspended" | "deleting";
+  quota?: Record<string, unknown>;
+  settings?: Record<string, unknown>;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export type ArtifactType = "agent" | "mcp" | "skill" | "prompt";

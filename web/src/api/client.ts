@@ -83,6 +83,25 @@ export function setAccessToken(token: string | null): void {
   accessToken = token;
 }
 
+// The SPA reads only exp and sid from the access JWT (session invalidation
+// targeting and display); authorization stays server-side.
+export function accessTokenClaims(): { sid?: string; exp?: number } {
+  if (!accessToken) return {};
+  const parts = accessToken.split(".");
+  if (parts.length !== 3) return {};
+  try {
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "===".slice((b64.length + 3) % 4);
+    const payload = JSON.parse(atob(padded)) as { sid?: unknown; exp?: unknown };
+    return {
+      sid: typeof payload.sid === "string" ? payload.sid : undefined,
+      exp: typeof payload.exp === "number" ? payload.exp : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
 export type AuthResolver = () => Promise<boolean>;
 
 let onUnauthenticated: AuthResolver = async () => false;
@@ -175,4 +194,120 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
   if (!res.ok) throw await parseProblem(res);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+export interface UploadProgress {
+  loaded: number;
+  total: number;
+}
+
+export interface UploadOptions {
+  signal?: AbortSignal;
+  onProgress?: (progress: UploadProgress) => void;
+  idempotencyKey?: string;
+}
+
+const UPLOAD_PROGRESS_THRESHOLD = 1 << 20;
+
+// Uploads whose encoded body exceeds 1 MiB use XHR so the browser reports
+// actual byte progress and an abort cancels the in-flight request; smaller
+// uploads keep the ordinary fetch path.
+export async function uploadJson<T>(path: string, body: unknown, opts: UploadOptions = {}): Promise<T> {
+  const payload = JSON.stringify(body);
+  const total = new TextEncoder().encode(payload).byteLength;
+  const idempotencyKey = opts.idempotencyKey ?? uuidv7();
+  if (typeof XMLHttpRequest === "undefined" || total <= UPLOAD_PROGRESS_THRESHOLD) {
+    return api<T>(path, { method: "POST", body, signal: opts.signal, idempotencyKey });
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let xhr: XMLHttpRequest | null = null;
+    let attempt = 0;
+    const abortError = (): Error => new DOMException("Upload aborted", "AbortError");
+    const cleanup = (): void => {
+      opts.signal?.removeEventListener("abort", onAbort);
+    };
+    const settleResolve = (value: T): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+    const settleReject = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const onAbort = (): void => {
+      if (xhr) xhr.abort();
+      settleReject(abortError());
+    };
+    if (opts.signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    opts.signal?.addEventListener("abort", onAbort);
+
+    const finish = (req: XMLHttpRequest): void => {
+      if (settled) return;
+      const requestId = req.getResponseHeader("x-request-id") ?? undefined;
+      if (req.status === 401 && attempt === 0) {
+        attempt += 1;
+        void onUnauthenticated()
+          .then((ok) => {
+            if (settled) return;
+            if (ok) send();
+            else finish(req);
+          })
+          .catch(() => finish(req));
+        return;
+      }
+      if (req.status < 200 || req.status >= 300) {
+        let parsed: ProblemBody = { type: "upstream", title: `Request failed (${req.status})`, status: req.status };
+        try {
+          const j = JSON.parse(req.responseText) as ProblemBody;
+          if (j && typeof j === "object" && j.type) parsed = { ...j, status: req.status };
+        } catch {
+          // keep generic shape
+        }
+        settleReject(new Problem(req.status, parsed.type, parsed.title, parsed.detail, parsed.ruleIds, requestId ?? parsed.requestId));
+        return;
+      }
+      if (req.status === 204) {
+        settleResolve(undefined as T);
+        return;
+      }
+      try {
+        settleResolve(JSON.parse(req.responseText || "{}") as T);
+      } catch {
+        settleReject(new Problem(req.status, "invalid-response", "Invalid JSON response"));
+      }
+    };
+
+    const send = (): void => {
+      if (settled) return;
+      const req = new XMLHttpRequest();
+      xhr = req;
+      req.open("POST", path, true);
+      req.setRequestHeader("x-weftplane-console", "1");
+      req.setRequestHeader("accept", "application/json");
+      req.setRequestHeader("content-type", "application/json");
+      req.setRequestHeader("idempotency-key", idempotencyKey);
+      if (accessToken) req.setRequestHeader("authorization", `Bearer ${accessToken}`);
+      req.upload.onprogress = (ev: ProgressEvent) => {
+        if (!opts.onProgress) return;
+        const loaded = typeof ev.loaded === "number" ? ev.loaded : 0;
+        const evTotal = ev.lengthComputable && ev.total > 0 ? ev.total : 0;
+        opts.onProgress({ loaded, total: Math.max(total, evTotal) });
+      };
+      req.onload = () => finish(req);
+      req.onerror = () => settleReject(new Problem(0, "network", "Upload failed"));
+      req.onabort = () => settleReject(abortError());
+      req.send(payload);
+    };
+
+    send();
+  });
 }

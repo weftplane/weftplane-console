@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signals } from "../api/client.js";
@@ -83,6 +83,8 @@ describe("lens pages", () => {
     await screen.findByRole("link", { name: "agent.run" });
     expect(screen.getByText("2")).toBeTruthy();
     expect(screen.getByText("2.40s")).toBeTruthy();
+    expect(screen.getByText(/Operational telemetry, not the audit chain \(A2\)/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Governance → Audit" })).toBeTruthy();
     await axeCheck(c);
   });
 
@@ -123,6 +125,90 @@ describe("lens pages", () => {
     await screen.findAllByText("2026-11-25");
     expect(screen.getAllByText("$1.50").length).toBeGreaterThan(0);
     expect(screen.getByText(/never invented/)).toBeTruthy();
+    await axeCheck(c);
+  });
+
+  it("reconciliation page queries metering rows", async () => {
+    mockLens({
+      "/v1/lens/reconciliation": () =>
+        json({
+          rows: [
+            {
+              releaseDigest: "sha256:" + "ab".repeat(32),
+              providerReportedTokensIn: "1234",
+              providerReportedTokensOut: "5678",
+              estimatedTokensIn: "1300",
+              estimatedTokensOut: "5700",
+              providerReportedCalls: "12",
+              estimatedCalls: "13",
+            },
+          ],
+          nextPageToken: "",
+        }),
+    });
+    const c = renderApp("/lens/reconciliation");
+    await screen.findByRole("heading", { name: "Metering reconciliation" });
+    fireEvent.change(screen.getByLabelText(/Release digest/), {
+      target: { value: "sha256:" + "ab".repeat(32) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run reconciliation" }));
+    await screen.findByText("1,234");
+    expect(screen.getByText("5,678")).toBeTruthy();
+    expect(screen.getByText("1,300")).toBeTruthy();
+    expect(screen.getByText("5,700")).toBeTruthy();
+    expect(screen.getByText("12")).toBeTruthy();
+    expect(screen.getByText("13")).toBeTruthy();
+    await axeCheck(c);
+  });
+
+  it("deploy events page reads Lens QueryDeployEvents through the BFF and labels provenance", async () => {
+    const release = {
+      id: "r1",
+      name: "sre-assistant",
+      namespace: "default",
+      workspace: "acme",
+      project: "main",
+      artifact: { type: "agent", name: "sre-assistant", digest: "sha256:" + "ab".repeat(32), repository: "ghcr.io/weftplane/agents/sre-assistant", version: "1.2.0" },
+      runtime: { adapter: "kagent", replicas: 1 },
+      revision: 1,
+      createdAt: "2026-11-25T09:00:00Z",
+    };
+    mockLens({
+      "/v1/workspaces/acme/releases?": () => json({ items: [release] }),
+      "/v1/lens/deploy-events": () =>
+        json({
+          events: [
+            {
+              eventId: "ev1",
+              eventTime: "2026-11-25T10:00:00Z",
+              type: "deploy.release.updated",
+              wefteventversion: 1,
+              workspaceId: "w1",
+              projectId: "p1",
+              releaseNamespace: "default",
+              releaseName: "sre-assistant",
+              releaseDigest: "sha256:" + "ab".repeat(32),
+              cluster: "dev",
+              data: { reason: "Reconciled", message: "Release applied" },
+            },
+          ],
+          nextPageToken: "",
+        }),
+    });
+    const c = renderApp("/lens/deploy-events");
+    await screen.findByText("Release applied", { exact: false });
+    expect(screen.getByText(/GET \/v1\/lens\/deploy-events/)).toBeTruthy();
+    expect(screen.getByText(/operational telemetry/)).toBeTruthy();
+    expect(screen.queryByText(/has no/)).toBeNull();
+    expect(screen.getByText("deploy.release.updated")).toBeTruthy();
+    expect(screen.getAllByText("default/sre-assistant").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("dev")).toBeTruthy();
+    expect(screen.getByText("2026-11-25T10:00:00Z")).toBeTruthy();
+    const lensCall = fetchMock.mock.calls.map(([u]) => String(u)).find((u) => u.includes("/v1/lens/deploy-events"));
+    expect(lensCall).toContain("workspace=acme");
+    expect(lensCall).toContain("releaseNamespace=default");
+    expect(lensCall).toContain("releaseName=sre-assistant");
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/describe"))).toBe(false);
     await axeCheck(c);
   });
 });

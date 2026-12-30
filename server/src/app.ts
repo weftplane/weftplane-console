@@ -11,16 +11,69 @@ import {
   corePassthrough,
   sessionCreateBody,
   type CoreFetch,
+  type CoreResponse,
   type SessionCreated,
 } from "./core.js";
 import { SESSION_TTL_S, SessionStore, accessUsable, newRequestId, refreshSession } from "./session.js";
 import { CSRF_HEADER, securityHeaders } from "./headers.js";
 import { handleLens, type LensDeps } from "./lens.js";
+import { createPublishHandlers } from "./publish.js";
+import { createLinkExchange } from "./link.js";
 
 const REFRESH_COOKIE = "wfp_console_srt";
 const STATE_COOKIE = "wfp_console_state";
 const MAX_BODY = 1 << 20;
 const MAX_ATTEMPTS = 10_000;
+
+const SEG = "[A-Za-z0-9._~-]+";
+const WRITE_RULES: Array<{ methods: string[]; re: RegExp }> = [
+  { methods: ["POST"], re: new RegExp(`^/v1/approvals/${SEG}/decision$`) },
+  { methods: ["POST"], re: new RegExp(`^/v1/workspaces/${SEG}/releases$`) },
+  { methods: ["PATCH", "DELETE"], re: new RegExp(`^/v1/workspaces/${SEG}/releases/${SEG}/${SEG}$`) },
+  { methods: ["POST"], re: /^\/v1\/workspaces$/ },
+  { methods: ["PATCH", "DELETE"], re: new RegExp(`^/v1/workspaces/${SEG}$`) },
+  { methods: ["POST"], re: new RegExp(`^/v1/workspaces/${SEG}/projects$`) },
+  { methods: ["PATCH", "DELETE"], re: new RegExp(`^/v1/workspaces/${SEG}/projects/${SEG}$`) },
+  { methods: ["POST"], re: new RegExp(`^/v1/workspaces/${SEG}/role_bindings$`) },
+  { methods: ["DELETE"], re: new RegExp(`^/v1/workspaces/${SEG}/role_bindings/${SEG}$`) },
+  { methods: ["POST"], re: new RegExp(`^/v1/workspaces/${SEG}/projects/${SEG}/role_bindings$`) },
+  { methods: ["DELETE"], re: new RegExp(`^/v1/workspaces/${SEG}/projects/${SEG}/role_bindings/${SEG}$`) },
+  { methods: ["POST"], re: /^\/v1\/platform\/role_bindings$/ },
+  { methods: ["DELETE"], re: new RegExp(`^/v1/platform/role_bindings/${SEG}$`) },
+  { methods: ["POST"], re: new RegExp(`^/v1/workspaces/${SEG}/roles$`) },
+  { methods: ["PATCH", "DELETE"], re: new RegExp(`^/v1/workspaces/${SEG}/roles/${SEG}$`) },
+  { methods: ["PATCH"], re: new RegExp(`^/v1/users/${SEG}$`) },
+  { methods: ["POST"], re: /^\/v1\/groups$/ },
+  { methods: ["POST", "DELETE"], re: new RegExp(`^/v1/groups/${SEG}/members$`) },
+  { methods: ["POST"], re: new RegExp(`^/v1/workspaces/${SEG}/service_accounts$`) },
+  { methods: ["PATCH", "DELETE"], re: new RegExp(`^/v1/workspaces/${SEG}/service_accounts/${SEG}$`) },
+  { methods: ["POST"], re: new RegExp(`^/v1/workspaces/${SEG}/service_accounts/${SEG}/tokens$`) },
+  { methods: ["DELETE"], re: new RegExp(`^/v1/workspaces/${SEG}/service_accounts/${SEG}/tokens/${SEG}$`) },
+  { methods: ["DELETE"], re: new RegExp(`^/v1/auth/sessions/${SEG}$`) },
+  { methods: ["POST"], re: new RegExp(`^/v1/workspaces/${SEG}/dashboard/links$`) },
+  { methods: ["DELETE"], re: new RegExp(`^/v1/publish/sessions/${SEG}$`) },
+  { methods: ["PUT"], re: new RegExp(`^/v1/publish/sessions/${SEG}/manifest$`) },
+];
+
+function isAllowedWrite(method: string, pathname: string): boolean {
+  return WRITE_RULES.some((rule) => rule.methods.includes(method) && rule.re.test(pathname));
+}
+
+function bearerToken(header: string | null): string | null {
+  if (!header) return null;
+  const m = /^Bearer\s+(.+)$/i.exec(header.trim());
+  return m ? m[1].trim() || null : null;
+}
+
+function publishSessionId(pathname: string): string | undefined {
+  const m = /^\/v1\/publish\/sessions\/([^/]+)(?:\/manifest)?$/.exec(pathname);
+  if (!m) return undefined;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return m[1];
+  }
+}
 
 interface IdpAttempt {
   verifier: string;
@@ -32,6 +85,7 @@ export interface Deps {
   core: CoreFetch;
   idpTokenFetch?: typeof fetch;
   lensFetch?: typeof fetch;
+  ociFetch?: typeof fetch;
   now?: () => number;
 }
 
@@ -78,16 +132,20 @@ function readBody(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let tooLarge = false;
     req.on("data", (c: Buffer) => {
       size += c.length;
       if (size > MAX_BODY) {
-        reject(new Error("payload too large"));
-        req.destroy();
+        tooLarge = true;
+        chunks.length = 0;
         return;
       }
       chunks.push(c);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("end", () => {
+      if (tooLarge) reject(new Error("payload too large"));
+      else resolve(Buffer.concat(chunks));
+    });
     req.on("error", reject);
   });
 }
@@ -102,9 +160,13 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
+// Only TLS Core origins are advertised in connect-src; an internal plain-HTTP
+// Core must not be upgraded to https/wss by the browser (the SPA goes
+// same-origin through the BFF anyway).
 function coreOrigin(url: string): string {
   try {
-    return new URL(url).host;
+    const u = new URL(url);
+    return u.protocol === "https:" ? u.host : "";
   } catch {
     return "";
   }
@@ -143,6 +205,24 @@ export function createApp(cfg: Config, deps: Deps): Server {
     }
   }
 
+  async function getBearer(req: IncomingMessage, res: ServerResponse): Promise<string | null> {
+    const header = typeof req.headers.authorization === "string" ? req.headers.authorization : null;
+    if (header) {
+      const m = /^Bearer\s+(.+)$/i.exec(header.trim());
+      if (!m) return null;
+      return m[1].trim() || null;
+    }
+    return sessionFromRequest(req, res).catch(() => null);
+  }
+
+  const publishHandlers = createPublishHandlers({
+    core: deps.core,
+    getBearer,
+    now,
+    ociFetch: deps.ociFetch,
+  });
+  const linkExchange = createLinkExchange({ core: deps.core, now, issuer: cfg.linkIssuer });
+
   async function idpTokenExchange(code: string, verifier: string): Promise<string> {
     const doFetch = deps.idpTokenFetch ?? fetch;
     const res = await doFetch(cfg.idp.tokenUrl!, {
@@ -168,7 +248,12 @@ export function createApp(cfg: Config, deps: Deps): Server {
       res.writeHead(204).end();
       return true;
     }
-    if (!pathname.startsWith("/auth/") && !(cfg.devProxy && pathname.startsWith("/v1/"))) return false;
+    const isAuth = pathname.startsWith("/auth/");
+    const isLens = pathname.startsWith("/v1/lens/");
+    const isPublish = pathname === "/publish/session" || pathname === "/publish/push" || pathname === "/publish/commit";
+    const isLinkExchange = pathname === "/link/exchange";
+    const isV1 = pathname.startsWith("/v1/");
+    if (!isAuth && !isLens && !isPublish && !isLinkExchange && !isV1) return false;
 
     const isNavigation = pathname === "/auth/login" || pathname === "/auth/callback";
     if (!isNavigation && req.headers[CSRF_HEADER] !== "1") {
@@ -295,7 +380,21 @@ export function createApp(cfg: Config, deps: Deps): Server {
           sendProblem(res, 404, "not-found", "Not found");
           return true;
         }
-        const body = JSON.parse((await readBody(req)).toString("utf8") || "{}") as { kind?: string; token?: string };
+        let raw: string;
+        try {
+          raw = (await readBody(req)).toString("utf8");
+        } catch {
+          sendProblem(res, 413, "payload-too-large", "Payload too large");
+          return true;
+        }
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw || "{}");
+        } catch {
+          sendProblem(res, 400, "validation-failed", "Malformed JSON body");
+          return true;
+        }
+        const body = (parsed && typeof parsed === "object" ? parsed : {}) as { kind?: string; token?: string };
         if (!body.token || (body.kind !== "id_token" && body.kind !== "bootstrap")) {
           sendProblem(res, 400, "validation-failed", "Expected {kind: id_token|bootstrap, token}");
           return true;
@@ -341,27 +440,66 @@ export function createApp(cfg: Config, deps: Deps): Server {
             // empty or malformed body: still clear the cookie below
           }
         }
+        let revokeFailure: string | null = null;
         if (bearer && sid) {
-          await deps
-            .core(`/v1/auth/sessions/${encodeURIComponent(sid)}`, {
+          try {
+            const out = await deps.core(`/v1/auth/sessions/${encodeURIComponent(sid)}`, {
               method: "DELETE",
               headers: { authorization: `Bearer ${bearer}` },
-            })
-            .catch(() => undefined);
+            });
+            if (!out.ok && out.status !== 404) revokeFailure = `Core rejected session revocation (${out.status})`;
+          } catch {
+            revokeFailure = "Core unreachable";
+          }
         }
         if (refresh) store.drop(refresh);
         setCookie(res, refreshCookieValue(cfg, "", 0));
+        if (revokeFailure) {
+          sendProblem(res, 502, "upstream", revokeFailure);
+          return true;
+        }
         res.writeHead(204).end();
         return true;
       }
       case pathname.startsWith("/v1/lens/"): {
         return handleLens(cfg.lens, { core: deps.core, getSession: sessionFromRequest, lensFetch: deps.lensFetch } satisfies LensDeps, req, res, url);
       }
+      case pathname === "/link/exchange": {
+        if (req.method !== "POST") {
+          sendProblem(res, 405, "method-not-allowed", "Use POST for /link/exchange");
+          return true;
+        }
+        await linkExchange(req, res);
+        return true;
+      }
+      case pathname === "/publish/session": {
+        if (req.method !== "POST") {
+          sendProblem(res, 405, "method-not-allowed", "Use POST for /publish/session");
+          return true;
+        }
+        await publishHandlers.createSession(req, res);
+        return true;
+      }
+      case pathname === "/publish/push": {
+        if (req.method !== "POST") {
+          sendProblem(res, 405, "method-not-allowed", "Use POST for /publish/push");
+          return true;
+        }
+        await publishHandlers.push(req, res);
+        return true;
+      }
+      case pathname === "/publish/commit": {
+        if (req.method !== "POST") {
+          sendProblem(res, 405, "method-not-allowed", "Use POST for /publish/commit");
+          return true;
+        }
+        await publishHandlers.commit(req, res);
+        return true;
+      }
       default: {
-        // Reads pass through to Core; the approval decision is the one write
-        // the SPA performs, so it is in the closed set as a POST.
-        const decide = req.method === "POST" && /^\/v1\/approvals\/[^/]+\/decision$/.test(pathname);
-        if (cfg.devProxy && pathname.startsWith("/v1/") && (req.method === "GET" || req.method === "HEAD" || decide)) {
+        const isRead = req.method === "GET" || req.method === "HEAD";
+        const write = !isRead && isAllowedWrite(req.method ?? "", pathname);
+        if (cfg.devProxy && pathname.startsWith("/v1/") && (isRead || write)) {
           // SPA holds the access token in memory and sends it as
           // Authorization; the srt cookie never reaches /v1/* (Path=/auth).
           const clientAuth = typeof req.headers.authorization === "string" ? req.headers.authorization : null;
@@ -370,29 +508,72 @@ export function createApp(cfg: Config, deps: Deps): Server {
             sendProblem(res, 401, "unauthenticated", "No console session");
             return true;
           }
-          const suffix = req.url?.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
+          const flowBearer = clientAuth ? bearerToken(clientAuth) : access;
+          const sessionId = publishSessionId(pathname);
+          const isSessionGet = req.method === "GET" && sessionId !== undefined && !pathname.endsWith("/manifest");
+          const isSessionDelete = req.method === "DELETE" && sessionId !== undefined && !pathname.endsWith("/manifest");
+          const isManifestPut = req.method === "PUT" && sessionId !== undefined && pathname.endsWith("/manifest");
+          let suffix = req.url?.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
+          if ((isSessionGet || isSessionDelete || isManifestPut) && flowBearer && sessionId) {
+            const hasWorkspace = suffix ? new URLSearchParams(suffix.slice(1)).has("workspace") : false;
+            if (!hasWorkspace) {
+              const flowWorkspace = publishHandlers.workspaceForSession(flowBearer, sessionId);
+              if (flowWorkspace) suffix = `${suffix}${suffix ? "&" : "?"}workspace=${encodeURIComponent(flowWorkspace)}`;
+            }
+          }
           const target = `${pathname}${suffix}`;
           const extra: Record<string, string> = {};
           let body: string | undefined;
-          if (decide) {
-            body = (await readBody(req)).toString("utf8");
-            if (typeof req.headers["content-type"] === "string") extra["content-type"] = req.headers["content-type"];
+          let reportedManifestDigest: string | undefined;
+          if (write) {
+            try {
+              const rawBody = (await readBody(req)).toString("utf8");
+              if (rawBody.length > 0) body = rawBody;
+            } catch {
+              sendProblem(res, 413, "payload-too-large", "Payload too large");
+              return true;
+            }
+            if (body !== undefined && typeof req.headers["content-type"] === "string") {
+              extra["content-type"] = req.headers["content-type"];
+            }
             if (typeof req.headers["idempotency-key"] === "string") extra["idempotency-key"] = req.headers["idempotency-key"];
+            if (isManifestPut && body) {
+              try {
+                const parsed = JSON.parse(body) as { manifestDigest?: unknown };
+                if (typeof parsed.manifestDigest === "string") reportedManifestDigest = parsed.manifestDigest;
+              } catch {
+                // malformed body is rejected upstream
+              }
+            }
           }
-          let out = await corePassthrough(deps.core, target, {
-            method: req.method,
-            headers: { ...(clientAuth ? { authorization: clientAuth } : { authorization: `Bearer ${access}` }), ...extra },
-            body,
-          });
+          let out: CoreResponse;
+          try {
+            out = await corePassthrough(deps.core, target, {
+              method: req.method,
+              headers: { ...(clientAuth ? { authorization: clientAuth } : { authorization: `Bearer ${access}` }), ...extra },
+              body,
+            });
+          } catch {
+            sendProblem(res, 502, "upstream", "Core unreachable");
+            return true;
+          }
           if (out.status === 401) {
             access = clientAuth ? null : await sessionFromRequest(req, res).catch(() => null);
             if (access) {
-              out = await corePassthrough(deps.core, target, {
-                method: req.method,
-                headers: { authorization: `Bearer ${access}`, ...extra },
-                body,
-              });
+              try {
+                out = await corePassthrough(deps.core, target, {
+                  method: req.method,
+                  headers: { authorization: `Bearer ${access}`, ...extra },
+                  body,
+                });
+              } catch {
+                sendProblem(res, 502, "upstream", "Core unreachable");
+                return true;
+              }
             }
+          }
+          if (isManifestPut && out.status >= 200 && out.status < 300 && flowBearer && sessionId && reportedManifestDigest) {
+            publishHandlers.noteManifestReported(flowBearer, sessionId, reportedManifestDigest);
           }
           res.writeHead(out.status, {
             "content-type": out.contentType,
@@ -402,7 +583,7 @@ export function createApp(cfg: Config, deps: Deps): Server {
           res.end(out.body);
           return true;
         }
-        if (pathname.startsWith("/auth/") || pathname.startsWith("/v1/")) {
+        if (isAuth || isV1 || isPublish || isLinkExchange) {
           sendProblem(res, 404, "not-found", "Route not in the BFF closed set");
           return true;
         }

@@ -28,6 +28,38 @@
           "description": "Send upgrade-insecure-requests in the BFF CSP. Turn off for plain-HTTP deployments."
         }
       }
+    },
+    "ingress": {
+      "type": "object",
+      "properties": {
+        "bodySize": {
+          "type": "string",
+          "description": "nginx proxy-body-size annotation value (e.g. 32m); empty omits the annotation."
+        }
+      }
+    },
+    "link": {
+      "type": "object",
+      "properties": {
+        "issuer": {
+          "type": "string",
+          "description": "Expected issuer of deep-link tokens (WFP_LINK_ISSUER); empty uses link.coreIssuer or Core's default https://core.weftplane.internal, matching Core's default CORE_LINK_ISSUER."
+        },
+        "coreIssuer": {
+          "type": "string",
+          "description": "Fallback expected issuer (WFP_CORE_ISSUER) when link.issuer is empty; empty uses Core's default https://core.weftplane.internal."
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "extraEgress": {
+          "type": "array",
+          "description": "Extra NetworkPolicy egress rules appended to the least-privilege core profile.",
+          "items": { "type": "object" }
+        }
+      }
     }
   }
 }

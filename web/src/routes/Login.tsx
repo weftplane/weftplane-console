@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Problem } from "../api/client.js";
 import { ProblemBanner } from "../components/ProblemBanner.js";
 import { provisionedWorkspaceName } from "../lib/provisioned.js";
@@ -10,14 +10,17 @@ export function LoginPage() {
   const { status, loginPickup, idpEnabled, pickupEnabled } = useSession();
   const { reload: reloadWorkspaces, select: selectWorkspace } = useWorkspaces();
   const navigate = useNavigate();
+  const location = useLocation();
+  const linkState = location.state as { linkExpired?: boolean; linkPending?: boolean } | null;
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
 
-  if (status === "authed") {
-    navigate("/", { replace: true });
-    return null;
-  }
+  useEffect(() => {
+    if (status === "authed") navigate("/", { replace: true });
+  }, [status, navigate]);
+
+  if (status === "authed") return null;
 
   async function submit(kind: "id_token" | "bootstrap", e: FormEvent) {
     e.preventDefault();
@@ -44,6 +47,17 @@ export function LoginPage() {
   return (
     <main id="main" className="login-main">
       <h1>Sign in to Weftplane Console</h1>
+      {linkState?.linkExpired ? (
+        <div role="alert" className="banner banner-problem">
+          <div>
+            <strong>Deep link expired</strong>
+            <p>The link expired before sign-in completed. Sign in to continue to the default dashboard.</p>
+          </div>
+        </div>
+      ) : null}
+      {linkState?.linkPending ? (
+        <p className="muted">Deep link pending — sign in to continue to its destination.</p>
+      ) : null}
       {idpEnabled ? (
         <p>
           <a className="button" href="/auth/login">

@@ -1,8 +1,8 @@
 // RECORDED SNAPSHOT: packs copied verbatim from the live
 // gate-policies ConfigMap (ns weftplane, key policies.json) on 2026-11-25.
-// The console has no policy surface of its own (no Core proxy
-// for policy authoring; gate policy APIs are mTLS sa/gateway-only) — this
-// fixture is display data, never a source of enforcement truth.
+// Gate policy APIs are mTLS sa/gateway-only and Core has no policy CRUD proxy
+// (OQ-console-01), so this fixture is display data, never a source of
+// enforcement truth; local pack authoring in Policies.tsx cannot persist.
 export interface RecordedRule {
   id: string;
   expression: string;

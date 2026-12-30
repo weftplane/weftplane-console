@@ -1,6 +1,6 @@
 image:
   repository: ghcr.io/weftplane/console
-  tag: ""            # defaults to v-prefixed .Chart.AppVersion
+  tag: ""            # defaults to v-prefixed .Chart.AppVersion (v1.0.9)
   pullPolicy: IfNotPresent
 
 console:
@@ -34,6 +34,16 @@ idp:
   authorizeUrl: ""
   tokenUrl: ""
   clientId: ""
+
+link:
+  # Expected issuer of deep-link tokens validated against Core's JWKS
+  # (/.well-known/jwks.json). Empty uses Core's default
+  # https://core.weftplane.internal (or link.coreIssuer if set); set this only
+  # when Core mints links with a custom CORE_LINK_ISSUER.
+  issuer: ""
+  # Fallback issuer (WFP_CORE_ISSUER) used when link.issuer is empty. Empty
+  # uses Core's default https://core.weftplane.internal.
+  coreIssuer: ""
 
 # BFF content security policy. upgradeInsecureRequests defaults on (secure
 # posture); plain-HTTP deployments (e.g. NodePort without TLS) must set it to
@@ -73,6 +83,9 @@ ingress:
   className: nginx
   host: console.weftplane.local
   tls: false
+  # nginx proxy-body-size; must cover the publish push limit (32 MiB
+  # request body). Set empty to omit the annotation.
+  bodySize: "32m"
 
 networkPolicy:
   enabled: true
@@ -86,3 +99,13 @@ networkPolicy:
   # in-cluster IdP (e.g. Dex in weftplane-system on port 5556).
   idpNamespace: ""
   idpPort: 443
+  # Extra egress rules appended to the least-privilege "core" profile, e.g.
+  # the OCI registry the BFF pushes published artifacts to:
+  #   - to:
+  #       - namespaceSelector:
+  #           matchLabels:
+  #             kubernetes.io/metadata.name: registry
+  #     ports:
+  #       - protocol: TCP
+  #         port: 5000
+  extraEgress: []

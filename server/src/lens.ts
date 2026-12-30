@@ -14,16 +14,19 @@ export interface LensDeps {
 
 // Named-route → RPC map: the closed set. No generic proxy — an unknown
 // /v1/lens/* path is a 404, never a forward.
-const ROUTES: Array<{ match: RegExp; method: string }> = [
-  { match: /^\/v1\/lens\/traces$/, method: "QueryTraces" },
-  { match: /^\/v1\/lens\/traces\/([^/]+)$/, method: "GetTrace" },
-  { match: /^\/v1\/lens\/usage$/, method: "QueryTokenUsage" },
-  { match: /^\/v1\/lens\/cost$/, method: "QueryCostRollup" },
+const ROUTES: Array<{ match: RegExp; verb: string; rpc: string }> = [
+  { match: /^\/v1\/lens\/traces$/, verb: "GET", rpc: "QueryTraces" },
+  { match: /^\/v1\/lens\/traces\/([^/]+)$/, verb: "GET", rpc: "GetTrace" },
+  { match: /^\/v1\/lens\/usage$/, verb: "POST", rpc: "QueryTokenUsage" },
+  { match: /^\/v1\/lens\/cost$/, verb: "POST", rpc: "QueryCostRollup" },
+  { match: /^\/v1\/lens\/reconciliation$/, verb: "GET", rpc: "QueryReconciliation" },
+  { match: /^\/v1\/lens\/deploy-events$/, verb: "GET", rpc: "QueryDeployEvents" },
 ];
 
 // Builtin roles that imply release/telemetry read. Custom-only
 // and project-scope bindings are fail-closed 403s.
 const LENS_ROLES = new Set(["admin", "publisher", "deployer", "approver", "viewer"]);
+const RECONCILIATION_ROLES = new Set(["admin"]);
 
 const GROUP_BY = new Set(["project", "release", "day", "model"]);
 
@@ -64,7 +67,7 @@ interface Workspaces {
 }
 
 interface Whoami {
-  bindings?: Array<{ scope?: string; workspace?: string | null; role?: unknown }>;
+  bindings?: Array<{ scope?: string; workspace?: string | null; workspaceId?: string | null; role?: unknown }>;
 }
 
 async function resolveWorkspaceId(core: CoreFetch, bearer: string, name: string): Promise<string> {
@@ -84,14 +87,28 @@ async function resolveWorkspaceId(core: CoreFetch, bearer: string, name: string)
 // service token with no per-principal identity): every proxy call re-checks
 // the caller's own whoami bindings for a builtin role at workspace or
 // platform scope. Load-bearing — the refusal test pins it.
-export async function callerMayLens(core: CoreFetch, bearer: string, workspaceId: string): Promise<boolean> {
+export async function callerMayLens(
+  core: CoreFetch,
+  bearer: string,
+  workspaceId: string,
+  roles: Set<string> = LENS_ROLES,
+): Promise<boolean> {
   const res = await core("/v1/whoami", { headers: { authorization: `Bearer ${bearer}` } });
   if (!res.ok) return false;
   const doc = (await res.json()) as Whoami;
   return (doc.bindings ?? []).some((b) => {
-    const role = typeof b.role === "string" ? b.role : undefined;
-    if (!role || !LENS_ROLES.has(role)) return false;
-    return b.scope === "platform" || (b.scope === "workspace" && b.workspace === workspaceId);
+    const role =
+      typeof b.role === "string"
+        ? b.role
+        : b.role && typeof b.role === "object" && typeof (b.role as { name?: unknown }).name === "string"
+          ? (b.role as { name: string }).name
+          : undefined;
+    if (!role || !roles.has(role)) return false;
+    if (b.scope === "platform") return true;
+    if (b.scope !== "workspace") return false;
+    // Core's whoami carries both the workspace display name and UUID; older
+    // fixtures put the UUID in workspace, so accept either.
+    return b.workspaceId === workspaceId || b.workspace === workspaceId;
   });
 }
 
@@ -123,7 +140,7 @@ function str(v: string | null): string | undefined {
   return v ? v : undefined;
 }
 
-// handleLens serves the four named /v1/lens/* routes: session gate →
+// handleLens serves the six named /v1/lens/* routes: session gate →
 // workspace name→UUID resolution (the SPA never supplies a UUID) → per-user
 // whoami check → token-injected Connect-JSON forward to lens. The SPA's
 // bearer and the srt cookie never reach lens.
@@ -138,6 +155,10 @@ export async function handleLens(
   const route = ROUTES.find((r) => r.match.test(pathname));
   if (!route) {
     sendProblem(res, 404, "not-found", "Route not in the BFF closed set");
+    return true;
+  }
+  if (req.method !== route.verb) {
+    sendProblem(res, 405, "method-not-allowed", `Use ${route.verb} for this lens route`);
     return true;
   }
   if (!lens?.queryUrl || !lens.queryToken) {
@@ -157,7 +178,7 @@ export async function handleLens(
 
   let workspaceName: string | undefined;
   let body: Record<string, unknown>;
-  if (route.method === "QueryTraces") {
+  if (route.rpc === "QueryTraces") {
     const q = url.searchParams;
     workspaceName = str(q.get("workspace"));
     const start = str(q.get("start"));
@@ -173,9 +194,33 @@ export async function handleLens(
       pageSize: num(q.get("pageSize")),
       pageToken: str(q.get("pageToken")),
     };
-  } else if (route.method === "GetTrace") {
+  } else if (route.rpc === "GetTrace") {
     workspaceName = str(url.searchParams.get("workspace"));
     body = { traceId: decodeURIComponent(pathname.slice("/v1/lens/traces/".length)) };
+  } else if (route.rpc === "QueryReconciliation") {
+    const q = url.searchParams;
+    workspaceName = str(q.get("workspace"));
+    const start = str(q.get("start"));
+    const end = str(q.get("end"));
+    body = {
+      ...(start || end ? { timeRange: { ...(start ? { start } : {}), ...(end ? { end } : {}) } } : {}),
+      releaseDigest: str(q.get("releaseDigest")),
+      pageSize: num(q.get("pageSize")),
+      pageToken: str(q.get("pageToken")),
+    };
+  } else if (route.rpc === "QueryDeployEvents") {
+    const q = url.searchParams;
+    workspaceName = str(q.get("workspace"));
+    const start = str(q.get("start"));
+    const end = str(q.get("end"));
+    body = {
+      releaseNamespace: str(q.get("releaseNamespace")) ?? str(q.get("namespace")),
+      releaseName: str(q.get("releaseName")) ?? str(q.get("name")),
+      ...(start || end ? { timeRange: { ...(start ? { start } : {}), ...(end ? { end } : {}) } } : {}),
+      projectId: str(q.get("projectId")),
+      pageSize: num(q.get("pageSize")),
+      pageToken: str(q.get("pageToken")),
+    };
   } else {
     let raw: Record<string, unknown>;
     try {
@@ -214,13 +259,14 @@ export async function handleLens(
     else sendProblem(res, 502, "upstream", "Core unreachable");
     return true;
   }
-  if (!(await callerMayLens(deps.core, bearer, workspaceId).catch(() => false))) {
-    sendProblem(res, 403, "lens-forbidden", "No lens-capable role on this workspace");
+  const allowedRoles = route.rpc === "QueryReconciliation" ? RECONCILIATION_ROLES : LENS_ROLES;
+  if (!(await callerMayLens(deps.core, bearer, workspaceId, allowedRoles).catch(() => false))) {
+    sendProblem(res, 403, "lens-forbidden", route.rpc === "QueryReconciliation" ? "Admin role required for reconciliation" : "No lens-capable role on this workspace");
     return true;
   }
 
   const doFetch = deps.lensFetch ?? fetch;
-  const out = await doFetch(`${lens.queryUrl}/weftplane.lens.v1.LensQuery/${route.method}`, {
+  const out = await doFetch(`${lens.queryUrl}/weftplane.lens.v1.LensQuery/${route.rpc}`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${lens.queryToken}` },
     body: JSON.stringify({ ...body, workspace: workspaceId }),

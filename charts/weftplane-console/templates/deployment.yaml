@@ -35,6 +35,14 @@ spec:
               value: {{ .Values.pickupDisabled | quote }}
             - name: WFP_CSP_UPGRADE_INSECURE_REQUESTS
               value: {{ ternary "1" "0" (eq .Values.csp.upgradeInsecureRequests true) | quote }}
+            {{- if .Values.link.issuer }}
+            - name: WFP_LINK_ISSUER
+              value: {{ .Values.link.issuer | quote }}
+            {{- end }}
+            {{- if .Values.link.coreIssuer }}
+            - name: WFP_CORE_ISSUER
+              value: {{ .Values.link.coreIssuer | quote }}
+            {{- end }}
             {{- if .Values.lens.queryUrl }}
             - name: WFP_LENS_QUERY_URL
               value: {{ .Values.lens.queryUrl | quote }}

@@ -3,29 +3,30 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-
 import { applyTheme, defaultTheme, type Theme } from "@weftplane/design-tokens";
 import { DegradedBanner } from "./components/DegradedBanner.js";
 import { PickupNotice } from "./components/PickupNotice.js";
-import { Stub } from "./components/Stub.js";
 import { AdminProjectsPage, AdminServiceAccountsPage, AdminUsersPage } from "./routes/AdminShell.js";
+import { AdminWorkspacesPage } from "./routes/AdminWorkspaces.js";
 import { ArtifactDetailPage } from "./routes/ArtifactDetail.js";
 import { ApprovalsPage } from "./routes/Approvals.js";
 import { AuditPage, PolicyDecisionsPage } from "./routes/Audit.js";
 import { CatalogPage } from "./routes/Catalog.js";
+import { DeployNewPage } from "./routes/DeployNew.js";
 import { DeploymentsPage, ReleaseDetailPage } from "./routes/Deployments.js";
-import { LensCostPage, LensTraceDetailPage, LensTracesPage, LensUsagePage } from "./routes/Lens.js";
+import {
+  LensCostPage,
+  LensDeployEventsPage,
+  LensReconciliationPage,
+  LensTraceDetailPage,
+  LensTracesPage,
+  LensUsagePage,
+} from "./routes/Lens.js";
+import { LinkPage } from "./routes/Link.js";
 import { LoginPage } from "./routes/Login.js";
 import { OverviewPage } from "./routes/Overview.js";
 import { PolicyPacksPage } from "./routes/Policies.js";
+import { PublishPage } from "./routes/Publish.js";
+import { SessionsPage } from "./routes/Sessions.js";
 import { SessionProvider, useSession } from "./state/session.jsx";
 import { WorkspaceProvider, useWorkspaces } from "./state/workspace.jsx";
-
-const STUB_ROUTES: Array<[string, string]> = [
-  ["/publish", "Publish wizard"],
-  ["/deploy/new", "Deploy wizard"],
-  ["/lens/deploy-events", "Lens deploy events"],
-  ["/lens/reconciliation", "Lens reconciliation"],
-  ["/admin/workspaces", "Workspaces admin"],
-  ["/settings/sessions", "Sessions"],
-  ["/link", "Deep-link landing"],
-];
 
 function useTheme(): [Theme, () => void] {
   const [theme, setTheme] = useState<Theme>(() => {
@@ -207,6 +208,22 @@ export function App() {
             }
           />
           <Route
+            path="/deploy/new"
+            element={
+              <Guarded>
+                <DeployNewPage />
+              </Guarded>
+            }
+          />
+          <Route
+            path="/publish"
+            element={
+              <Guarded>
+                <PublishPage />
+              </Guarded>
+            }
+          />
+          <Route
             path="/approvals"
             element={
               <Guarded>
@@ -235,6 +252,14 @@ export function App() {
             element={
               <Guarded>
                 <PolicyDecisionsPage />
+              </Guarded>
+            }
+          />
+          <Route
+            path="/admin/workspaces"
+            element={
+              <Guarded>
+                <AdminWorkspacesPage />
               </Guarded>
             }
           />
@@ -294,17 +319,31 @@ export function App() {
               </Guarded>
             }
           />
-          {STUB_ROUTES.map(([path, section]) => (
-            <Route
-              key={path}
-              path={path}
-              element={
-                <Guarded>
-                  <Stub route={path} section={section} />
-                </Guarded>
-              }
-            />
-          ))}
+          <Route
+            path="/lens/reconciliation"
+            element={
+              <Guarded>
+                <LensReconciliationPage />
+              </Guarded>
+            }
+          />
+          <Route
+            path="/lens/deploy-events"
+            element={
+              <Guarded>
+                <LensDeployEventsPage />
+              </Guarded>
+            }
+          />
+          <Route
+            path="/settings/sessions"
+            element={
+              <Guarded>
+                <SessionsPage />
+              </Guarded>
+            }
+          />
+          <Route path="/link" element={<LinkPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </WorkspaceProvider>

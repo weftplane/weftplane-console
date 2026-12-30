@@ -1,3 +1,5 @@
+export const DEFAULT_LINK_ISSUER = "https://core.weftplane.internal";
+
 export interface Config {
   port: number;
   coreUrl: string;
@@ -13,6 +15,7 @@ export interface Config {
   };
   cspReportOnly: boolean;
   lens: { queryUrl: string; queryToken: string } | null;
+  linkIssuer?: string;
 }
 
 function intEnv(name: string, dflt: number): number {
@@ -47,5 +50,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       env.WFP_LENS_QUERY_URL && env.WFP_LENS_QUERY_TOKEN
         ? { queryUrl: env.WFP_LENS_QUERY_URL.replace(/\/$/, ""), queryToken: env.WFP_LENS_QUERY_TOKEN }
         : null,
+    linkIssuer: (env.WFP_LINK_ISSUER || env.WFP_CORE_ISSUER || "").trim() || DEFAULT_LINK_ISSUER,
   };
 }

@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { Problem } from "../api/client.js";
 import { listApprovals } from "../api/approvals.js";
+import { consumePendingLink } from "../api/link.js";
 import type { K8sCondition } from "../api/types.js";
 import { ConditionBadge } from "../components/ConditionBadge.js";
 import { useSession } from "../state/session.jsx";
@@ -38,14 +39,42 @@ function usePendingApprovals(wsName: string | undefined): { count: number | null
 
 export function OverviewPage() {
   const { whoami } = useSession();
-  const { selected } = useWorkspaces();
+  const { workspaces, selected, select, loading: wsLoading } = useWorkspaces();
+  const navigate = useNavigate();
+  const [linkNotice, setLinkNotice] = useState<string | null>(null);
+  const linkHandled = useRef(false);
   const p = whoami?.principal;
   const { rows, problem, loading } = useReleases();
   const { count, more, forbidden } = usePendingApprovals(selected?.name);
   const degraded = rows.filter((r) => r.conditions?.find((c): c is K8sCondition => c.type === "Ready")?.status !== "True");
+
+  useEffect(() => {
+    if (linkHandled.current || wsLoading) return;
+    linkHandled.current = true;
+    const pending = consumePendingLink();
+    if (!pending) return;
+    if (pending.expired) {
+      setLinkNotice("Deep link expired before sign-in completed.");
+      return;
+    }
+    const target = pending.target;
+    if (!target) return;
+    if (!workspaces.some((w) => w.name === target.workspace)) {
+      setLinkNotice(`Deep link destination unavailable: workspace ${target.workspace} is not visible to your account.`);
+      return;
+    }
+    select(target.workspace);
+    navigate(target.view, { replace: true });
+  }, [wsLoading, workspaces, select, navigate]);
+
   return (
     <section aria-labelledby="overview-title" className="page">
       <h1 id="overview-title">Overview</h1>
+      {linkNotice ? (
+        <div role="alert" className="banner banner-problem">
+          <div>{linkNotice}</div>
+        </div>
+      ) : null}
       <div className="grid-2">
         <div className="panel">
           <h2>Identity</h2>
@@ -89,6 +118,33 @@ export function OverviewPage() {
             </li>
             <li>
               <Link to="/approvals">Approvals inbox</Link>
+            </li>
+            <li>
+              <Link to="/publish">Publish an artifact</Link>
+            </li>
+            <li>
+              <Link to="/deploy/new">Deploy an artifact</Link>
+            </li>
+            <li>
+              <Link to="/admin/workspaces">Workspace administration</Link>
+            </li>
+            <li>
+              <Link to="/admin/projects">Project administration</Link>
+            </li>
+            <li>
+              <Link to="/admin/users">Users, groups, and roles</Link>
+            </li>
+            <li>
+              <Link to="/admin/service-accounts">Service accounts and tokens</Link>
+            </li>
+            <li>
+              <Link to="/settings/sessions">Auth sessions</Link>
+            </li>
+            <li>
+              <Link to="/lens/reconciliation">Lens reconciliation</Link>
+            </li>
+            <li>
+              <Link to="/lens/deploy-events">Lens deploy events</Link>
             </li>
           </ul>
         </div>
