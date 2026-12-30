@@ -85,7 +85,7 @@ links, and the aligned publish backend ship in v1.0.9.
   Retry-After, rate-limit, and request-id headers are relayed on publish
   responses. Flows remain in-memory, keyed by `sha256(bearer):sessionId`,
   expiring at the earlier of Core's `session.expiresAt` and 900 s, bounded.
-- **Chart packaging.** Chart metadata staged at `1.0.9` / `appVersion` `1.0.9`,
+- **Chart packaging.** Chart metadata set to `1.0.9` / `appVersion` `1.0.9`,
   with a chart README, configurable ingress `bodySize` (default `32m`),
   `link.issuer` / `link.coreIssuer`, and `networkPolicy.extraEgress`; values
   schema updated for the new values.
@@ -146,7 +146,7 @@ links, and the aligned publish backend ship in v1.0.9.
   routes, real `QueryDeployEvents`, Core's default deep-link issuer and 300 s
   TTL, dashboard link mint forwarding, the live Core publish-session proxy and
   aligned C3 publish/commit flow, session cancel/workspace-query forwarding,
-  request caps, project binding endpoints, and the staged 1.0.9 version
+  request caps, project binding endpoints, and the 1.0.9 version
   metadata; overclaims about C2/legacy Core behavior and rule/approval editing
   were removed.
 - Lens workspace authorization reads Core whoami bindings by `workspaceId`
