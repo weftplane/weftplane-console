@@ -1,8 +1,96 @@
+{{- $digest := .Values.image.digest | default "" | trim }}
+{{- if $digest }}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $digest) }}
+{{- fail "image.digest must be sha256:<64 lowercase hex characters>" }}
+{{- end }}
+{{- end }}
+{{- if not (kindIs "bool" .Values.networkPolicy.enabled) }}
+{{- fail (printf "networkPolicy.enabled must be a boolean (true/false), got %s" (kindOf .Values.networkPolicy.enabled)) }}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+{{- if not (kindIs "bool" .Values.networkPolicy.idpAllowAny) }}
+{{- fail (printf "networkPolicy.idpAllowAny must be a boolean (true or false), got %s" (kindOf .Values.networkPolicy.idpAllowAny)) }}
+{{- end }}
+{{- if not (kindIs "slice" .Values.networkPolicy.idpCIDR) }}
+{{- fail (printf "networkPolicy.idpCIDR must be a list of strings, got %s" (kindOf .Values.networkPolicy.idpCIDR)) }}
+{{- end }}
+{{- $idpAllowAny := .Values.networkPolicy.idpAllowAny }}
+{{- range .Values.networkPolicy.idpCIDR }}
+{{- if not (kindIs "string" .) }}
+{{- fail (printf "networkPolicy.idpCIDR entries must be strings, got %s" (kindOf .)) }}
+{{- end }}
+{{- $cidr := . }}
+{{- if regexMatch "[[:space:]]" $cidr }}
+{{- fail (printf "networkPolicy.idpCIDR entry %q must not contain whitespace" $cidr) }}
+{{- end }}
+{{- if contains "%" $cidr }}
+{{- fail (printf "networkPolicy.idpCIDR entry %q must not contain an IPv6 zone identifier" $cidr) }}
+{{- end }}
+{{- $parts := splitList "/" $cidr }}
+{{- if ne (len $parts) 2 }}
+{{- fail (printf "networkPolicy.idpCIDR entry %q is not a valid CIDR: expected <ip>/<prefix>" $cidr) }}
+{{- end }}
+{{- $addr := index $parts 0 }}
+{{- $prefixStr := index $parts 1 }}
+{{- if not (regexMatch "^(0|[1-9][0-9]*)$" $prefixStr) }}
+{{- fail (printf "networkPolicy.idpCIDR entry %q has an invalid prefix length" $cidr) }}
+{{- end }}
+{{- $prefix := atoi $prefixStr }}
+{{- if contains ":" $addr }}
+{{- if gt $prefix 128 }}
+{{- fail (printf "networkPolicy.idpCIDR entry %q has an IPv6 prefix length above 128" $cidr) }}
+{{- end }}
+{{- $segs := splitList "::" $addr }}
+{{- if gt (len $segs) 2 }}
+{{- fail (printf "networkPolicy.idpCIDR entry %q is not a valid IPv6 address (at most one :: allowed)" $cidr) }}
+{{- end }}
+{{- if eq (len $segs) 1 }}
+{{- if not (regexMatch "^[0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4}){7}$" $addr) }}
+{{- fail (printf "networkPolicy.idpCIDR entry %q is not a valid IPv6 address (8 hex groups required without ::)" $cidr) }}
+{{- end }}
+{{- else }}
+{{- $left := index $segs 0 }}
+{{- $right := index $segs 1 }}
+{{- $groupRe := "^[0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4})*$" }}
+{{- if and $left (not (regexMatch $groupRe $left)) }}
+{{- fail (printf "networkPolicy.idpCIDR entry %q is not a valid IPv6 address" $cidr) }}
+{{- end }}
+{{- if and $right (not (regexMatch $groupRe $right)) }}
+{{- fail (printf "networkPolicy.idpCIDR entry %q is not a valid IPv6 address" $cidr) }}
+{{- end }}
+{{- $leftCount := 0 }}
+{{- if $left }}
+{{- $leftCount = len (splitList ":" $left) }}
+{{- end }}
+{{- $rightCount := 0 }}
+{{- if $right }}
+{{- $rightCount = len (splitList ":" $right) }}
+{{- end }}
+{{- if ge (add $leftCount $rightCount) 8 }}
+{{- fail (printf "networkPolicy.idpCIDR entry %q is not a valid IPv6 address (:: must compress at least one group)" $cidr) }}
+{{- end }}
+{{- end }}
+{{- else }}
+{{- if gt $prefix 32 }}
+{{- fail (printf "networkPolicy.idpCIDR entry %q has an IPv4 prefix length above 32" $cidr) }}
+{{- end }}
+{{- if not (regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$" $addr) }}
+{{- fail (printf "networkPolicy.idpCIDR entry %q is not a valid IPv4 or IPv6 CIDR" $cidr) }}
+{{- end }}
+{{- end }}
+{{- if and (eq $prefix 0) (not $idpAllowAny) }}
+{{- fail (printf "networkPolicy.idpCIDR entry %q is a catch-all (/0): any destination on networkPolicy.idpPort requires explicit console.networkPolicy.idpAllowAny=true (networkPolicy.idpAllowAny in this chart)" $cidr) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if .Values.idp.authorizeUrl }}
 {{- if or (not .Values.idp.tokenUrl) (not .Values.idp.clientId) }}
 {{- fail "idp.authorizeUrl is set but idp.tokenUrl and idp.clientId are required; all three must be set together for the PKCE flow" }}
 {{- end }}
 {{- if not .Values.console.url }}
 {{- fail "idp.authorizeUrl requires console.url (the public Console origin; redirect URI is <console.url>/auth/callback)" }}
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (ne .Values.networkPolicy.profile "open") (not .Values.networkPolicy.idpNamespace) (not .Values.networkPolicy.idpCIDR) (not .Values.networkPolicy.idpAllowAny) }}
+{{- fail "idp.authorizeUrl is set but networkPolicy.idpNamespace is empty: set networkPolicy.idpNamespace (in-cluster IdP), networkPolicy.idpCIDR (external IdP CIDRs), or explicitly opt in with networkPolicy.idpAllowAny=true" }}
 {{- end }}
 {{- end }}

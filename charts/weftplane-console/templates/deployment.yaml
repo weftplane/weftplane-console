@@ -17,7 +17,12 @@ spec:
     spec:
       containers:
         - name: console
+          {{- $digest := .Values.image.digest | default "" | trim }}
+          {{- if $digest }}
+          image: "{{ .Values.image.repository }}@{{ $digest }}"
+          {{- else }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default (printf "v%s" .Chart.AppVersion) }}"
+          {{- end }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http

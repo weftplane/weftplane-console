@@ -3,7 +3,7 @@
 [![CI](https://github.com/weftplane/weftplane-console/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/weftplane/weftplane-console/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/weftplane/weftplane-console?label=release)](https://github.com/weftplane/weftplane-console/releases)
 [![License](https://img.shields.io/github/license/weftplane/weftplane-console)](LICENSE)
-[![Chart](https://img.shields.io/badge/chart-1.0.9-blue)](charts/weftplane-console/Chart.yaml)
+[![Chart](https://img.shields.io/badge/chart-1.0.10-blue)](charts/weftplane-console/Chart.yaml)
 [![Kubernetes](https://img.shields.io/badge/kubernetes-1.33--1.35-blue)](https://weftplane.github.io/weftplane/compatibility/)
 
 **The Weftplane Console is the browser control plane for a Weftplane platform: catalog, publish, deploy, govern, and observe agents from one place.** It is a Vite + React + TypeScript SPA behind a thin zero-dependency Node BFF, using the shared `@weftplane/design-tokens` package — shipped as the `ghcr.io/weftplane/console` image and the `weftplane-console` Helm chart.
@@ -94,12 +94,22 @@ pnpm test
 ## Install with Helm
 
 The chart is published as an OCI artifact; the image defaults to
-`ghcr.io/weftplane/console:v1.0.9` (derived from `appVersion`). Chart 1.0.9 /
-image v1.0.9 are the current release.
+`ghcr.io/weftplane/console:v1.0.10` (derived from `appVersion`). Chart 1.0.10 /
+image v1.0.10 are the current release. Pin the image by digest with
+`--set image.digest=sha256:<64 lowercase hex>` (renders `repository@digest`;
+malformed digests fail render). The `Dockerfile` pins both `node:22-alpine`
+stages by multi-arch index digest.
+
+The `console` image and `weftplane-console` OCI chart are keyless cosign-signed.
+Images carry SPDX JSON SBOM and SLSA-lite provenance attestations (verified
+in-workflow), and each release creates a GitHub release with the chart package
+attached; both come from the shared `component-release.yml` workflow in
+`weftplane/weftplane`, which requires a successful `ci.yml` push run on `main`
+for the tagged commit before publishing.
 
 ```sh
 helm upgrade --install weftplane-console oci://ghcr.io/weftplane/weftplane-console \
-  --version 1.0.9 \
+  --version 1.0.10 \
   --namespace weftplane --create-namespace \
   --set console.url=http://console.weftplane.local \
   --set core.url=http://weftplane-core.weftplane.svc.cluster.local:8081
@@ -116,6 +126,14 @@ different issuer. The chart
 defaults `ingress.bodySize` to `32m` (the publish push limit) and its `core`
 NetworkPolicy profile is least-privilege: grant OCI registry egress through
 `networkPolicy.extraEgress` (or use `networkPolicy.profile=open` for demos).
+With SSO enabled, IdP egress is fail-closed: set `networkPolicy.idpNamespace`
+(in-cluster IdP), `networkPolicy.idpCIDR` (external IdP CIDRs), or explicitly
+`networkPolicy.idpAllowAny=true`; an empty namespace without an opt-in fails
+render. `networkPolicy.idpCIDR` entries are strictly validated IPv4/IPv6 CIDRs
+(`<ip>/<prefix>`, no whitespace or zone) and catch-all `/0` entries fail render
+unless `networkPolicy.idpAllowAny=true`; `networkPolicy.idpAllowAny` must be a
+boolean (a string such as `"true"` fails render). When `lens.queryUrl` is set, Lens egress targets
+`lens.egressNamespace`, which defaults to the release namespace.
 The umbrella chart `oci://ghcr.io/weftplane/weftplane` composes this chart.
 See [charts/weftplane-console/README.md](charts/weftplane-console/README.md)
 for the full value table and security posture.

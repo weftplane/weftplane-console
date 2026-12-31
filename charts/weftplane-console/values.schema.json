@@ -3,6 +3,38 @@
   "title": "weftplane-console values",
   "type": "object",
   "properties": {
+    "image": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Console image repository."
+        },
+        "tag": {
+          "type": "string",
+          "description": "Image tag; empty defaults to v<Chart.AppVersion>. Ignored when image.digest is set."
+        },
+        "digest": {
+          "type": "string",
+          "description": "Optional digest pin sha256:<64 lowercase hex>; when set the image renders as repository@digest."
+        },
+        "pullPolicy": {
+          "type": "string",
+          "enum": ["Always", "IfNotPresent", "Never"],
+          "description": "Image pull policy."
+        }
+      }
+    },
+    "lens": {
+      "type": "object",
+      "properties": {
+        "egressNamespace": {
+          "type": "string",
+          "description": "Namespace allowed to reach the Lens query port under the core policy profile; empty falls back to the release namespace."
+        }
+      }
+    },
     "service": {
       "type": "object",
       "properties": {
@@ -54,6 +86,24 @@
     "networkPolicy": {
       "type": "object",
       "properties": {
+        "profile": {
+          "type": "string",
+          "enum": ["core", "open"],
+          "description": "core = least-privilege egress (default); open = all egress (explicit dev/demo opt-in)."
+        },
+        "idpNamespace": {
+          "type": "string",
+          "description": "IdP namespace allowed on idpPort when SSO is enabled."
+        },
+        "idpCIDR": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Strict IPv4/IPv6 CIDRs (<ip>/<prefix>, no whitespace or zone) allowed on idpPort when idpNamespace is empty and idpAllowAny is false; catch-all (/0) entries are rejected unless idpAllowAny is true."
+        },
+        "idpAllowAny": {
+          "type": "boolean",
+          "description": "Boolean explicit opt-in to allow any-destination IdP egress on idpPort. Default false; non-boolean values fail render."
+        },
         "extraEgress": {
           "type": "array",
           "description": "Extra NetworkPolicy egress rules appended to the least-privilege core profile.",

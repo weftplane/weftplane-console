@@ -4,8 +4,12 @@ Deploys the Weftplane Console: one non-root container serving the static React
 SPA and the Node BFF on port 8090, fronted by a Service on port 80, an optional
 Ingress, and a least-privilege egress NetworkPolicy.
 
-- Chart: `weftplane-console` version `1.0.9` (current release)
-- Image: `ghcr.io/weftplane/console:v1.0.9` (default tag is `v<appVersion>`)
+- Chart: `weftplane-console` version `1.0.10` (current release)
+- Image: `ghcr.io/weftplane/console:v1.0.10` (default tag is `v<appVersion>`);
+  pin a digest with `image.digest=sha256:<64 lowercase hex>`, which renders
+  `repository@digest` and ignores `image.tag` (malformed digests fail render).
+  The image's `Dockerfile` pins both `node:22-alpine` stages by multi-arch index
+  digest.
 
 ## Install
 
@@ -13,7 +17,7 @@ Published OCI chart (multi-arch image, chart pulled anonymously):
 
 ```sh
 helm upgrade --install weftplane-console oci://ghcr.io/weftplane/weftplane-console \
-  --version 1.0.9 \
+  --version 1.0.10 \
   --namespace weftplane --create-namespace \
   --set console.url=http://console.weftplane.local \
   --set core.url=http://weftplane-core.weftplane.svc.cluster.local:8081
@@ -38,15 +42,17 @@ The umbrella chart `oci://ghcr.io/weftplane/weftplane` composes this chart as
 
 | Key | Default | Description |
 |---|---|---|
+| `fullnameOverride` | `weftplane-console` | Stable resource names: Deployment, Service, and NetworkPolicy render as `weftplane-console` regardless of release name (the umbrella Ingress and cross-chart service references assume it) |
 | `image.repository` | `ghcr.io/weftplane/console` | Console image repository |
-| `image.tag` | `""` | Image tag; empty defaults to `v<Chart.AppVersion>` (`v1.0.9`) |
+| `image.tag` | `""` | Image tag; empty defaults to `v<Chart.AppVersion>` (`v1.0.10`); ignored when `image.digest` is set |
+| `image.digest` | `""` | Optional `sha256:<64 lowercase hex>` digest pin; renders `repository@digest` and fails render when malformed |
 | `image.pullPolicy` | `IfNotPresent` | Image pull policy |
 | `console.url` | `http://localhost:5173` | Public Console origin (CSP, PKCE redirect URI) |
 | `core.url` | `http://weftplane-core.weftplane.svc.cluster.local:8081` | In-cluster Core REST base URL (BFF-only) |
 | `lens.queryUrl` | `""` | Lens Connect-JSON query endpoint; empty makes `/v1/lens/*` return `503 lens-unconfigured` |
 | `lens.queryTokenSecret` | `""` | Secret holding the raw Lens query token |
 | `lens.queryTokenKey` | `lens-query-token` | Key in `lens.queryTokenSecret` |
-| `lens.egressNamespace` | `lens` | Namespace allowed to reach the Lens query port under the `core` policy profile |
+| `lens.egressNamespace` | `""` | Namespace allowed to reach the Lens query port under the `core` policy profile; empty falls back to the release namespace (umbrella layout) |
 | `lens.egressPort` | `9443` | Lens query port allowed under the `core` profile |
 | `idp.authorizeUrl` | `""` | IdP authorization endpoint (browser-facing); enables OIDC + PKCE when all three IdP values and `console.url` are set |
 | `idp.tokenUrl` | `""` | IdP token endpoint (BFF-facing) |
@@ -66,12 +72,14 @@ The umbrella chart `oci://ghcr.io/weftplane/weftplane` composes this chart as
 | `ingress.host` | `console.weftplane.local` | Ingress host |
 | `ingress.tls` | `false` | Enable TLS block for `ingress.host` |
 | `ingress.bodySize` | `"32m"` | nginx `proxy-body-size` annotation; must cover the 32 MiB publish push limit; empty omits it |
-| `networkPolicy.enabled` | `true` | Create the egress NetworkPolicy |
-| `networkPolicy.profile` | `core` | `core` = least-privilege egress (Core, DNS, Lens, IdP, extraEgress); `open` = all egress |
+| `networkPolicy.enabled` | `true` | Create the egress NetworkPolicy (must be a real boolean; a null or non-boolean value fails the render); `false` omits it and skips template validation of `idpCIDR`/`idpAllowAny` while `values.schema.json` still rejects non-boolean, non-null `idpAllowAny` values (Helm does not enforce `type: boolean` for `null`; cluster-wide policy escape hatch) |
+| `networkPolicy.profile` | `core` | `core` = least-privilege egress (Core, DNS, Lens, IdP, extraEgress); `open` = all egress (explicit dev/demo opt-in) |
 | `networkPolicy.coreNamespace` | `weftplane` | Core namespace allowed by the `core` profile |
 | `networkPolicy.corePort` | `8081` | Core port allowed by the `core` profile |
-| `networkPolicy.idpNamespace` | `""` | IdP namespace when `idp.authorizeUrl` is set; empty allows any destination on `idpPort` |
+| `networkPolicy.idpNamespace` | `""` | IdP namespace allowed on `idpPort` when `idp.authorizeUrl` is set (in-cluster IdP) |
 | `networkPolicy.idpPort` | `443` | IdP egress port |
+| `networkPolicy.idpCIDR` | `[]` | Strict IPv4/IPv6 CIDRs (`<ip>/<prefix>`, no whitespace or zone) allowed on `idpPort` when `idpNamespace` is empty (external IdP); malformed entries fail render, and catch-all (`/0`) entries fail render unless `idpAllowAny=true` |
+| `networkPolicy.idpAllowAny` | `false` | Boolean opt-in to allow any-destination IdP egress on `idpPort`; non-boolean values (e.g. the string `"true"`) fail render |
 | `networkPolicy.extraEgress` | `[]` | Extra NetworkPolicy egress rules appended to the `core` profile |
 
 ## Publish egress and request size
@@ -136,8 +144,22 @@ networkPolicy:
 ## IdP and deep links
 
 Setting `idp.authorizeUrl` requires `idp.tokenUrl`, `idp.clientId`, and
-`console.url`; templating fails otherwise. With no IdP configured, session
-pickup can be enabled with `pickupDisabled="0"`. Core mints deep links through
+`console.url`; templating fails otherwise. Under the default `core`
+NetworkPolicy profile, IdP egress is fail-closed: with `idp.authorizeUrl` set
+and `networkPolicy.idpNamespace` empty, rendering fails unless
+`networkPolicy.idpCIDR` lists the external IdP's CIDRs or
+`networkPolicy.idpAllowAny=true` explicitly opts in to any destination on
+`idpPort`. `networkPolicy.idpCIDR` entries are validated strictly: IPv4
+octets 0–255 with prefix 0–32, or IPv6 hex groups (1–4 digits, at most one
+`::`, fewer than 8 groups with `::`) with prefix 0–128, with no whitespace or
+zone identifier; malformed entries fail render. Catch-all entries (prefix
+length 0 for either family) fail render unless `networkPolicy.idpAllowAny=true`.
+`networkPolicy.idpAllowAny` must be a boolean; string values such as `"true"`
+fail render. `networkPolicy.profile=open` (all egress) is a separate explicit
+dev/demo opt-in. When `lens.queryUrl` is set, Lens egress targets
+`lens.egressNamespace`, falling back to the release namespace when it is
+empty. With no IdP configured, session pickup can be enabled with
+`pickupDisabled="0"`. Core mints deep links through
 `POST /v1/workspaces/{ws}/dashboard/links` (which the Console forwards through
 its closed allowlist) with issuer `https://core.weftplane.internal` by default.
 Deep-link validation (`POST /link/exchange`) checks the token signature against
@@ -154,6 +176,12 @@ rejected with `400 link-replayed`; the cache is not shared across replicas.
 
 - Container runs as UID/GID 1000, non-root, read-only root filesystem, no
   privilege escalation, all capabilities dropped.
+- Both `Dockerfile` stages pin `node:22-alpine` by multi-arch index digest;
+  deployments can pin the console image with `image.digest`.
+- NetworkPolicy defaults are fail-closed: the `core` profile allows only Core,
+  DNS, Lens (scoped), IdP (scoped or explicit CIDR/`idpAllowAny` opt-in), and
+  explicit `extraEgress` rules; any-destination egress requires an explicit
+  opt-in.
 - Readiness/liveness probes call `GET /auth/config` with the
   `X-Weftplane-Console: 1` header.
 - The BFF applies strict CSP and security headers; the Ingress repeats the
@@ -163,7 +191,7 @@ rejected with `400 link-replayed`; the cache is not shared across replicas.
 ## Upgrade and uninstall
 
 ```sh
-helm upgrade weftplane-console oci://ghcr.io/weftplane/weftplane-console --version 1.0.9 -n weftplane
+helm upgrade weftplane-console oci://ghcr.io/weftplane/weftplane-console --version 1.0.10 -n weftplane
 helm uninstall weftplane-console -n weftplane
 ```
 

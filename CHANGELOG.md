@@ -1,5 +1,55 @@
 # weftplane-console — changelog
 
+## v1.0.10 (2026-12-31)
+
+Release train: Node base image digest pin (node:22-alpine multi-arch index digest), fail-closed NetworkPolicy defaults (idpCIDR/idpAllowAny, lens.egressNamespace default ""), optional image.digest, stable fullnameOverride weftplane-console with null-safe guard, README/values comment updates, and migration to the shared component-release.yml workflow.
+
+### Changed
+
+- **Node base image digest pin.** `Dockerfile` pins both `node:22-alpine`
+  stages to the multi-arch index digest
+  `sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400`
+  (`node:22-alpine@sha256:...`), removing the mutable tag reference.
+- **Fail-closed NetworkPolicy defaults.** With `idp.authorizeUrl` set and
+  `networkPolicy.idpNamespace` empty, rendering now fails unless the external
+  IdP's CIDRs are listed in the new `networkPolicy.idpCIDR` array (default
+  `[]`) or the new `networkPolicy.idpAllowAny` is explicitly set to `true`
+  (default `false`); the implicit any-destination TCP 443 rule is gone.
+  `networkPolicy.idpCIDR` entries are validated strictly (`<ip>/<prefix>`, no
+  whitespace or zone; IPv4 octets 0-255 and prefix 0-32; IPv6 hex groups
+  1-4 digits, at most one `::`, fewer than 8 groups with `::`, prefix 0-128),
+  catch-all `/0` entries fail render unless `networkPolicy.idpAllowAny=true`,
+  and `networkPolicy.idpCIDR` must be a list of strings while
+  `networkPolicy.idpAllowAny` must be a boolean (string `"true"` fails render).
+  The new `lens.egressNamespace` default is `""`, falling back to the release
+  namespace when `lens.queryUrl` is set (umbrella layout) while keeping the
+  explicit override. The `open` policy profile remains an explicit dev/demo
+  opt-in; secure defaults (`cookieSecure="1"`,
+  `csp.upgradeInsecureRequests=true`, `pickupDisabled="1"`) are unchanged.
+- **Chart image digest support.** New optional `image.digest` (default `""`):
+  when set to `sha256:<64 lowercase hex>`, the Deployment renders
+  `repository@digest` and ignores `image.tag`; malformed digests fail render.
+  Otherwise the existing tag behavior is unchanged.
+- **Stable resource names and NetworkPolicy null guard.** The chart now
+  defaults `fullnameOverride: weftplane-console` so the Deployment, Service,
+  and NetworkPolicy render as `weftplane-console` regardless of release name
+  (the umbrella Ingress and cross-chart service references assume the stable
+  name). `networkPolicy.enabled` must be a real boolean: a null or
+  non-boolean value fails the render instead of silently dropping the
+  NetworkPolicy.
+- Chart README/values comment updates for the above (including the
+  `fullnameOverride` default and the `networkPolicy.enabled` boolean
+  requirement).
+- **Release workflow:** `.github/workflows/release.yml` is now a thin caller of
+  the shared `component-release.yml` reusable workflow in `weftplane/weftplane`
+  (pinned to `release-actions-v1`). Each release first waits for a successful
+  `ci.yml` push run on `main` for the tagged commit, then guards the tag
+  against the chart version, keyless cosign-sign the `console` image with SPDX
+  JSON SBOM and SLSA-lite provenance attestations (verified in-workflow),
+  keyless cosign-sign the OCI chart, and create a GitHub release with the chart
+  package attached. Previously published artifacts are not retroactively
+  signed.
+
 ## v1.0.9 (2026-12-30)
 
 Reserved routes, Lens deploy events, admin IAM surfaces, policy authoring, deep

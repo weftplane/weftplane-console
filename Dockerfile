@@ -1,5 +1,5 @@
 # Build stage: compile the tokens package, BFF, and SPA.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS build
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS build
 WORKDIR /src
 RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
@@ -14,7 +14,7 @@ RUN pnpm build
 
 # Runtime: static assets + BFF in one process; no runtime deps (the BFF is
 # zero-dependency node:http), non-root.
-FROM node:22-alpine
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 WORKDIR /app
 COPY --from=build /src/server/dist ./server
 COPY --from=build /src/web/dist ./web

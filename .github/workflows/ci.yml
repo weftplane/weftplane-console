@@ -47,6 +47,74 @@ jobs:
           grep -q 'port: 5556' /tmp/console-render.yaml
       - name: partial idp config fails to render
         run: helm template charts/weftplane-console --set idp.authorizeUrl=https://idp.example/auth 2>&1 | grep -q "all three must be set together"
+      - name: render with external IdP CIDR egress
+        run: |
+          helm template charts/weftplane-console \
+            --set idp.authorizeUrl=https://idp.example/auth \
+            --set idp.tokenUrl=https://idp.example/token \
+            --set idp.clientId=weftplane-console \
+            --set-json 'networkPolicy.idpCIDR=["203.0.113.0/24","2001:db8::/32"]' > /tmp/console-idp-cidr.yaml
+          grep -q 'cidr: "203.0.113.0/24"' /tmp/console-idp-cidr.yaml
+          grep -q 'cidr: "2001:db8::/32"' /tmp/console-idp-cidr.yaml
+          grep -q 'port: 443' /tmp/console-idp-cidr.yaml
+      - name: SSO without IdP egress scope fails to render
+        run: |
+          if helm template charts/weftplane-console \
+            --set idp.authorizeUrl=https://idp.example/auth \
+            --set idp.tokenUrl=https://idp.example/token \
+            --set idp.clientId=weftplane-console >/dev/null 2>/tmp/console-idp-scope.err; then
+            echo "expected SSO without IdP egress scope to fail render"
+            exit 1
+          fi
+          grep -q 'networkPolicy.idpNamespace is empty' /tmp/console-idp-scope.err
+      - name: malformed IdP CIDR fails to render
+        run: |
+          for cidr in 'not-a-cidr' '10.0.0.0/33' '256.0.0.1/24' '203.0.113.0/24 x' '2001:db8::1::2/64' '::1:2:3:4:5:6:7:8/64' 'fe80::1%eth0/64'; do
+            if helm template charts/weftplane-console \
+              --set idp.authorizeUrl=https://idp.example/auth \
+              --set idp.tokenUrl=https://idp.example/token \
+              --set idp.clientId=weftplane-console \
+              --set-json "networkPolicy.idpCIDR=[\"$cidr\"]" >/dev/null 2>&1; then
+              echo "expected malformed CIDR to fail render: $cidr"
+              exit 1
+            fi
+          done
+      - name: catch-all IdP CIDR requires idpAllowAny
+        run: |
+          for cidr in '0.0.0.0/0' '10.0.0.0/0' '::/0' '2001:db8::/0'; do
+            if helm template charts/weftplane-console \
+              --set idp.authorizeUrl=https://idp.example/auth \
+              --set idp.tokenUrl=https://idp.example/token \
+              --set idp.clientId=weftplane-console \
+              --set-json "networkPolicy.idpCIDR=[\"$cidr\"]" >/dev/null 2>/tmp/console-catchall.err; then
+              echo "expected catch-all CIDR to fail render: $cidr"
+              exit 1
+            fi
+            grep -q 'console.networkPolicy.idpAllowAny' /tmp/console-catchall.err
+          done
+          helm template charts/weftplane-console \
+            --set idp.authorizeUrl=https://idp.example/auth \
+            --set idp.tokenUrl=https://idp.example/token \
+            --set idp.clientId=weftplane-console \
+            --set networkPolicy.idpAllowAny=true \
+            --set-json 'networkPolicy.idpCIDR=["0.0.0.0/0"]' > /tmp/console-idp-any.yaml
+          grep -q -- '- to: \[\]' /tmp/console-idp-any.yaml
+      - name: non-boolean idpAllowAny and non-list idpCIDR fail to render
+        run: |
+          if helm template charts/weftplane-console \
+            --skip-schema-validation \
+            --set-string networkPolicy.idpAllowAny=true >/dev/null 2>/tmp/console-bool.err; then
+            echo "expected string idpAllowAny to fail render"
+            exit 1
+          fi
+          grep -q 'networkPolicy.idpAllowAny must be a boolean' /tmp/console-bool.err
+          if helm template charts/weftplane-console \
+            --skip-schema-validation \
+            --set-json 'networkPolicy.idpCIDR="203.0.113.0/24"' >/dev/null 2>/tmp/console-list.err; then
+            echo "expected scalar idpCIDR to fail render"
+            exit 1
+          fi
+          grep -q 'networkPolicy.idpCIDR must be a list of strings' /tmp/console-list.err
 
   osv-scan:
     runs-on: ubuntu-latest

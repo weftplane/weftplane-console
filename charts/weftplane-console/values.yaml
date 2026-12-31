@@ -1,6 +1,14 @@
+# Stable resource names: Deployment, Service, and NetworkPolicy render as
+# weftplane-console regardless of release name (the umbrella ingress and
+# cross-chart service references assume it).
+fullnameOverride: weftplane-console
+
 image:
   repository: ghcr.io/weftplane/console
-  tag: ""            # defaults to v-prefixed .Chart.AppVersion (v1.0.9)
+  tag: ""            # defaults to v-prefixed .Chart.AppVersion (v1.0.10)
+  # Optional digest pin "sha256:<64 lowercase hex>". When set the image is
+  # rendered as repository@digest and image.tag is ignored.
+  digest: ""
   pullPolicy: IfNotPresent
 
 console:
@@ -22,8 +30,9 @@ lens:
   queryTokenSecret: ""
   queryTokenKey: lens-query-token
   # NetworkPolicy egress namespace for the query listener (core profile
-  # only); used when queryUrl is set.
-  egressNamespace: lens
+  # only); used when queryUrl is set. Empty falls back to the release
+  # namespace (umbrella layout).
+  egressNamespace: ""
   egressPort: 9443
 
 idp:
@@ -90,15 +99,28 @@ ingress:
 networkPolicy:
   enabled: true
   # "core": DNS + TCP egress to coreNamespace:corePort only (default,
-  # least-privilege). "open": all egress (dev/demo posture).
+  # least-privilege). "open": all egress (explicit dev/demo opt-in).
   profile: core
   coreNamespace: weftplane
   corePort: 8081
-  # IdP egress when the PKCE flow is enabled. Empty idpNamespace = any
-  # destination (public IdP). Set it to the IdP's namespace for an
-  # in-cluster IdP (e.g. Dex in weftplane-system on port 5556).
+  # IdP egress when the PKCE flow is enabled. Fail-closed: set
+  # idpNamespace (in-cluster IdP, e.g. Dex in weftplane-system on port
+  # 5556), idpCIDR (CIDRs for an external IdP), or explicitly
+  # idpAllowAny=true (any destination on idpPort). Empty idpNamespace with
+  # no CIDRs and idpAllowAny=false fails render.
   idpNamespace: ""
   idpPort: 443
+  # Strict CIDRs allowed on idpPort when idpNamespace is empty, e.g.
+  # ["203.0.113.0/24", "2001:db8::/32"]: <ip>/<prefix>, no whitespace or
+  # zone; IPv4 octets 0-255 and prefix 0-32, IPv6 hex groups (1-4 digits,
+  # at most one ::) and prefix 0-128. Catch-all (/0) entries fail render
+  # unless idpAllowAny=true. Ignored when idpNamespace is set; idpAllowAny
+  # supersedes it.
+  idpCIDR: []
+  # Boolean explicit opt-in for any-destination IdP egress on idpPort;
+  # strings (e.g. "true") fail render. Ignored when idpNamespace is set;
+  # supersedes idpCIDR.
+  idpAllowAny: false
   # Extra egress rules appended to the least-privilege "core" profile, e.g.
   # the OCI registry the BFF pushes published artifacts to:
   #   - to:

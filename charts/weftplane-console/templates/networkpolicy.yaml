@@ -1,3 +1,6 @@
+{{- if not (kindIs "bool" .Values.networkPolicy.enabled) }}
+{{- fail (printf "networkPolicy.enabled must be a boolean (true/false), got %s" (kindOf .Values.networkPolicy.enabled)) }}
+{{- end }}
 {{- if .Values.networkPolicy.enabled }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -34,18 +37,21 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Lens query egress when configured: namespace+port scoped.
+    # Lens query egress when configured: namespace+port scoped (release
+    # namespace unless lens.egressNamespace overrides it).
     {{- if .Values.lens.queryUrl }}
+    {{- $lensNS := .Values.lens.egressNamespace | default .Release.Namespace }}
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ .Values.lens.egressNamespace | quote }}
+              kubernetes.io/metadata.name: {{ $lensNS | quote }}
       ports:
         - protocol: TCP
           port: {{ .Values.lens.egressPort }}
     {{- end }}
     # IdP egress when configured (auth-code + PKCE). Scoped to
-    # idpNamespace when set; otherwise any destination (public IdP).
+    # idpNamespace or idpCIDR; any destination only with explicit
+    # idpAllowAny=true (validated in validate.yaml).
     {{- if .Values.idp.authorizeUrl }}
     {{- if .Values.networkPolicy.idpNamespace }}
     - to:
@@ -55,8 +61,17 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.networkPolicy.idpPort }}
-    {{- else }}
+    {{- else if .Values.networkPolicy.idpAllowAny }}
     - to: []
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.idpPort }}
+    {{- else if .Values.networkPolicy.idpCIDR }}
+    - to:
+        {{- range .Values.networkPolicy.idpCIDR }}
+        - ipBlock:
+            cidr: {{ . | trim | quote }}
+        {{- end }}
       ports:
         - protocol: TCP
           port: {{ .Values.networkPolicy.idpPort }}
