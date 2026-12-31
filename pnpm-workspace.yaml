@@ -2,3 +2,7 @@ packages:
   - packages/*
   - server
   - web
+
+overrides:
+  js-yaml: 4.3.3
+  ws: 8.23.4

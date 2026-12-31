@@ -40,6 +40,11 @@ Release train: Node base image digest pin (node:22-alpine multi-arch index diges
 - Chart README/values comment updates for the above (including the
   `fullnameOverride` default and the `networkPolicy.enabled` boolean
   requirement).
+- **Dependency security overrides.** `pnpm-workspace.yaml` forces `js-yaml`
+  4.3.3 (GHSA-2xrw-5p2q-h55j; previously 4.3.2 via `@redocly/openapi-core`)
+  and `ws` 8.23.4 (GHSA-25qv-j4h4-x525, GHSA-8862-65x6-997w,
+  GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr; previously 8.23.0 via jsdom);
+  `pnpm-lock.yaml` regenerated with no other dependency changes.
 - **Release workflow:** `.github/workflows/release.yml` is now a thin caller of
   the shared `component-release.yml` reusable workflow in `weftplane/weftplane`
   (pinned to `release-actions-v1`). Each release first waits for a successful
